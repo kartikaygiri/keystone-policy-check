@@ -1,0 +1,14 @@
+{
+  "name": "keystone-policy-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Compare an issued commercial insurance policy with the quote and last year's policy, in the browser.",
+  "license": "MIT",
+  "author": "Kartikay Giri",
+  "scripts": {
+    "test": "node --test test/keystone.test.js",
+    "samples": "node scripts/make-samples.js",
+    "start": "python3 -m http.server 8080"
+  },
+  "engines": { "node": ">=20" }
+}

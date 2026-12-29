@@ -2,6 +2,8 @@
 
 **Checks an issued insurance policy against the quote, and shows you the exact line that changed.**
 
+**[Try it live](https://keystone-policy-check.vercel.app)**
+
 ![Keystone finding a water damage limit cut from $1,000,000 to $250,000](docs/screenshot.png)
 
 ## The problem
@@ -22,7 +24,7 @@ Your files are read in your browser and are never uploaded. There is no server, 
 
 ## Try it
 
-Open `index.html` through any web server:
+Use the [live site](https://keystone-policy-check.vercel.app), or run it yourself with any web server:
 
 ```
 npm start        # then visit http://localhost:8080

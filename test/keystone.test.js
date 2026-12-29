@@ -1,6 +1,6 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { K, S, check, copy, edit } = require('./helpers.js');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { K, S, check, copy, edit } from './helpers.js';
 
 const titles = r => r.findings.map(f => f.title).join('\n');
 const quoteAsPolicy = () => copy(S.DOCS.quote);

@@ -3,139 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Keystone policy check</title>
-<meta name="description" content="Compare an issued insurance policy with the quote and last year's policy, and see the exact line where they differ. Runs in your browser.">
-<meta property="og:title" content="Keystone: check the policy against the quote">
-<meta property="og:description" content="Finds changed limits, deductibles and exclusions, and shows the exact line. Try it with a sample account.">
-<meta property="og:image" content="https://keystone-policy-check.vercel.app/og.png"><meta property="og:type" content="website"><meta property="og:url" content="https://keystone-policy-check.vercel.app/"><meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23d0100a' d='M4 4h24l-6 24H10z'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#10191e);--ink:light-dark(#121212,#eef3f5);--mute:light-dark(#55606a,#a3b2ba);--rule:light-dark(#c9d3d9,#33434c);--red:light-dark(#d0100a,#ff6b61);--slate:light-dark(#2e6f8e,#7fbcd8);--panel:light-dark(#e3ecf0,#1a272e);--paper:light-dark(#fff,#16222a);--mark:light-dark(#fde3e1,#4a1f1d);--on:light-dark(#fff,#10191e)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.12;margin:0;text-wrap:balance}
-h2{font-size:28px}p{margin:0;max-width:70ch}
-.band{padding:clamp(22px,3vw,44px) max(4vw,16px)}.in{max-width:1240px;margin:auto}
-.scroll{overflow-x:auto}.mute{color:var(--mute)}small,.sm{font-size:14px}
-button,input,textarea{font:inherit;color:inherit}
-button{min-height:44px;border:1px solid var(--ink);background:none;padding:8px 16px;cursor:pointer;border-radius:2px;font-weight:500}
-button:hover{background:var(--panel)}button.go{background:var(--ink);color:var(--bg)}button.go:hover{background:var(--slate);border-color:var(--slate)}
-button.link{border:0;padding:8px 0;text-decoration:underline;text-underline-offset:3px;font-weight:500}button.link:hover{background:none;color:var(--slate)}
-button:disabled{opacity:.5;cursor:default}
-input,textarea{width:100%;border:1px solid var(--rule);background:var(--paper);padding:10px 12px;border-radius:2px;font-size:16px}
-:focus-visible{outline:3px solid var(--slate);outline-offset:2px}[hidden]{display:none!important}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
+<title>Keystone: check a policy against its quote</title>
+<meta name="description" content="Compare an issued insurance policy with the quote and see the exact lines that changed. Free, open source, and your files never leave your browser.">
+<meta property="og:title" content="The policy that arrived isn't the one that was quoted">
+<meta property="og:description" content="Can you spot the lines that changed? Keystone finds them and shows you the page.">
+<meta property="og:image" content="https://keystone-policy-check.vercel.app/og.png">
+<meta property="og:url" content="https://keystone-policy-check.vercel.app/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#2b37b5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ffb9cc' d='M11 9h18v21H11z'/%3E%3Cpath fill='%23ffe46b' d='M7 5.500h18v21H7z'/%3E%3Cpath fill='%231a2063' d='M3 2h18v21H3z'/%3E%3C/svg%3E">
 </head>
 <body>
-<style>
-.top{position:relative;padding-block:26px 24px}.top::before{content:"";position:absolute;left:max(4vw,16px);top:0;width:56px;height:12px;background:var(--red)}
-.top .in{display:flex;flex-wrap:wrap;gap:6px 28px;align-items:center}
-.top b{font:600 30px/1 "Source Serif 4",Georgia,serif;margin-right:auto}.top a{color:inherit;text-underline-offset:3px;padding:10px 0}
-.hero{padding-top:clamp(10px,2vw,28px)}.hero .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:28px clamp(28px,5vw,72px);align-items:center}
-.hero h1{font-size:clamp(34px,4.6vw,54px);line-height:1.05}.hero p{font-size:18px;margin-top:16px}
-.docs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:14px;align-items:end;background:var(--panel);padding:clamp(16px,2.4vw,30px) clamp(14px,2.4vw,30px) 0;overflow:hidden}
-.sheet{background:var(--paper);border:1px solid var(--rule);border-bottom:0;padding:16px 16px 26px;font-size:13px;line-height:1.45}.sheet h2{font:600 15px/1.2 Inter,sans-serif;margin-bottom:10px}
-.sheet div{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid var(--rule)}.sheet div span:first-child{flex:1}.sheet div span:last-child{flex:none;white-space:nowrap}
-.sheet p{font-size:13px;margin-top:9px;color:var(--mute)}.sheet mark{background:var(--mark);color:var(--ink);box-shadow:0 0 0 2px var(--red);padding:1px 2px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-.sheet .key{font-weight:600}@media(max-width:860px){.hero .in{grid-template-columns:minmax(0,1fr)}}@media(max-width:520px){.sheet{padding:12px 10px 18px}.docs{gap:8px;padding-inline:8px}.sheet div{flex-wrap:wrap;gap:0 8px}.top a[href="#tool"]{display:none}}
-.take{background:var(--panel)}
-.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.slot{background:var(--paper);border:1px solid var(--rule);padding:14px 16px;display:flex;flex-direction:column;gap:4px;border-radius:2px;position:relative}
-.slot.over{outline:3px solid var(--slate)}.slot strong{font-size:16px}.slot .f{font-size:14px;overflow-wrap:anywhere}
-.slot label{margin-top:auto;padding-top:8px;font-weight:500;text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:36px;display:inline-block;align-self:start}
-.slot input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}.slot input:focus-visible+*{outline:3px solid var(--slate)}
-.acts{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin-top:16px}
-.msg{margin-top:12px;font-weight:500}.msg.bad{color:var(--red)}
-@media(max-width:760px){.slots{grid-template-columns:minmax(0,1fr)}.slot{padding:12px 14px}}
-</style>
-<header class="band top"><div class="in"><b>Keystone</b><a href="how.html" class="site">How it works</a><a href="#tool">Check a policy</a><button class="link" id="recent-btn" hidden>Recent checks</button></div></header>
-<section class="band hero"><div class="in">
-  <div><h1>The policy that arrives isn't always the one you quoted</h1><p>Keystone compares an issued commercial policy with the quote and last year's policy, then shows you the exact line where they differ. It is made for insurance agencies, to use before a policy goes to the client.</p>
-  <div class="acts"><button class="go" id="see">See a finished check</button><button id="own">Check your own PDFs</button></div></div>
-  <div class="docs" role="img" aria-label="The quote offers a water damage limit of 1,000,000 dollars. A sentence on page 5 of the issued policy cuts it to 250,000 dollars.">
-    <div class="sheet"><h2>Quote, page 2</h2><div><span>Building</span><span>$2,400,000</span></div><div><span>Business income</span><span>$600,000</span></div><div class="key"><span>Water damage</span><span>$1,000,000</span></div></div>
-    <div class="sheet"><h2>Issued policy, page 5</h2><p>You must keep the sprinkler system in working order.</p><p><mark>The most we will pay for loss or damage caused by water damage is $250,000</mark> in any one occurrence.</p><p>All other terms of the policy stay the same.</p></div>
-  </div>
-</div></section>
-
-<section class="band take" id="tool" aria-label="Documents"><div class="in">
-  <div class="slots" id="slots"></div>
-  <div class="acts"><button class="go" id="run">Check the policy</button><button class="link" id="clear">Start with your own documents</button><button class="link" id="load-sample" hidden>Load the sample account</button><a class="site sm" href="samples/keystone-sample-pdfs.zip" download style="color:inherit">Download sample PDFs</a><span class="sm mute" id="priv">Files are read in your browser and are not uploaded.</span></div>
-  <p class="msg" id="msg" role="status" hidden></p>
-  <div id="recent" hidden></div>
-</div></section>
-
-<style>
-.res #head{font-size:clamp(30px,4vw,46px);max-width:26ch}.who{margin:12px 0 0;font-size:17px;max-width:none}
-.tag{display:inline-block;font-size:14px;color:var(--mute);margin-top:6px}
-.filt{display:flex;flex-wrap:wrap;gap:0;margin:24px 0 0;border-top:2px solid var(--ink)}
-.filt button{border:0;border-right:1px solid var(--rule);border-radius:0;flex:1 1 130px;text-align:left;padding:12px 16px 14px;font-weight:400;font-size:14px;line-height:1.3}
-.filt button:last-child{border-right:0}.filt button b{display:block;font:600 34px/1.05 "Source Serif 4",Georgia,serif}.filt button[aria-pressed=true]{background:var(--panel)}
-.filt .r b{color:var(--red)}
-.work{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:0 36px;align-items:start}
-.list{list-style:none;margin:0;padding:0}
-.it{border-top:1px solid var(--rule);padding:18px 0}.it>h3{font-size:21px;line-height:1.25;cursor:pointer}.it>h3 button{all:unset;cursor:pointer;display:block}.it>h3 button:focus-visible{outline:3px solid var(--slate);outline-offset:2px}
-.it.on>h3{color:var(--red)}
-.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:12px 0}
-.pair button{border:1px solid var(--rule);background:var(--paper);text-align:left;padding:8px 12px;font-weight:400;min-height:60px;overflow-wrap:anywhere}.pair button:not(:disabled):hover{border-color:var(--slate)}.pair button:disabled{opacity:1}
-.pair span{display:block;font-size:13px;color:var(--mute)}.pair b{font-weight:600}.pair .now b{color:var(--red)}.it.better .now b,.it.s-file .now b{color:inherit}.pair .was b{font-weight:500}
-.pair button[aria-pressed=true]{outline:2px solid var(--slate);outline-offset:-1px}
-.dec{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.dec button{font-size:14px;padding:6px 12px}.dec button[aria-pressed=true]{background:var(--slate);border-color:var(--slate);color:var(--on)}
-.it input{margin-top:10px;font-size:16px}
-.it .state{font-size:14px;color:var(--slate);font-weight:600}
-.view{position:sticky;top:12px;border:1px solid var(--rule);background:var(--panel);padding:14px;margin-top:18px}
-.view blockquote{margin:0 0 10px;font-size:15px;line-height:1.45;overflow-wrap:anywhere}.view blockquote span{display:block;font-size:13px;color:var(--mute);margin-top:2px}
-.pg{position:relative;background:#fff;max-height:min(68vh,640px);overflow:auto;border:1px solid var(--rule)}.pg canvas{display:block;width:100%}.pg i{position:absolute;background:rgba(227,18,11,.2);outline:2px solid #e3120b}
-.it .view{position:static}
-.ai{border:1px solid var(--slate);padding:16px;margin-top:18px}
-@media(max-width:900px){.work{grid-template-columns:minmax(0,1fr)}}
-</style>
-<section class="band res" id="res" hidden><div class="in">
-  <h2 id="head"></h2><p class="who" id="who"></p><span class="tag" id="tag"></span>
-  <div class="filt" id="filt" role="group" aria-label="Show"></div>
-  <div class="work"><div><ul class="list" id="list"></ul><div class="ai" id="ai" hidden><strong>Read the wording too</strong><p class="sm" style="margin:4px 0 10px">This check compares figures, forms and dates. Claude can also read the endorsement wording for changes that have no number. It sends the text of these documents to Claude on your account, and only keeps points whose quote is found on the page.</p><button id="ai-go">Read the wording with Claude</button><p class="sm" id="ai-msg" role="status" style="margin-top:8px"></p></div></div><aside id="side"><div class="view" id="view"></div></aside></div>
-</div></section>
-
-<style>
-.out{background:var(--panel)}.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 12px}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-#text{min-height:340px;line-height:1.5;resize:vertical}.two{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:14px 28px}
-@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
-</style>
-<section class="band out" id="out" hidden><div class="in">
-  <h2>Send it and file it</h2>
-  <div class="tabs" id="tabs" role="group" aria-label="Document to write"></div>
-  <div class="two"><div><label for="by" class="sm">Checked by</label><input id="by" autocomplete="name" placeholder="Your name"><p class="sm mute" id="hint" style="margin-top:12px"></p></div>
-  <div><textarea id="text" aria-label="Text to send"></textarea><div class="acts"><button class="go" id="copy">Copy</button><button id="save" hidden>Download</button><span class="sm" id="copied" role="status"></span></div></div></div>
-</div></section>
-
-<style>
-table{width:100%;border-collapse:collapse;font-size:15px;margin-top:14px}th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}th{font-weight:600;border-bottom:2px solid var(--ink)}
-td.ch{color:var(--red);font-weight:600}td.nf{color:var(--mute)}.mt{margin-top:40px}
-.left{list-style:none;padding:0;margin:12px 0 0}.left li{border-top:1px solid var(--rule);padding:10px 0;font-size:15px;overflow-wrap:anywhere}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:first-child{padding-inline-start:0;font-weight:600}.stack td:first-child::before{display:none}}
-</style>
-<section class="band" id="full" hidden><div class="in">
-  <h2>Every term, side by side</h2><div id="terms"></div>
-  <h2 class="mt">Forms and endorsements</h2><div id="forms"></div>
-  <h2 class="mt">What still needs your eyes</h2><ul class="left" id="left"></ul>
-</div></section>
-
-<style>.foot{border-top:2px solid var(--ink)}.foot .in{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 32px}.foot h3{font-size:18px;margin-bottom:6px}@media(max-width:760px){.foot .in{grid-template-columns:minmax(0,1fr)}}</style>
-<footer class="band foot"><div class="in sm">
-  <div><h3>What it compares</h3><p>Named insured, policy period, locations, limits, sublimits, deductibles, coinsurance, valuation, premium, and form numbers with edition dates.</p></div>
-  <div><h3>What it cannot do yet</h3><p>Scanned pages have no text to read. <span id="lim">Changes in wording without a number are not compared, so read any new form yourself.</span> Unusual layouts can hide a term.</p></div>
-  <div><h3>Who decides</h3><p>Keystone reports what the documents say and where. It does not give coverage advice. A licensed person should confirm each point before anything is sent.</p></div>
-  <p class="site" style="grid-column:1/-1">Built by <a href="https://www.linkedin.com/in/kartikay-giri-144663262" style="color:inherit">Kartikay Giri</a>. The code is <a href="https://github.com/kartikaygiri/keystone-policy-check" style="color:inherit">open source on GitHub</a>.</p>
-</div></footer>
-
-<script src="lib/pdf.min.js"></script>
-<script src="lib/jspdf.umd.min.js"></script>
-<script src="engine.js"></script>
-<script src="sample.js"></script>
-<script src="app.js"></script>
+<div id="root"></div>
+<script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

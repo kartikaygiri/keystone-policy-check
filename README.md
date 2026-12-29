@@ -4,7 +4,7 @@
 
 **[Try it live](https://keystone-policy-check.vercel.app)**
 
-![Keystone finding a water damage limit cut from $1,000,000 to $250,000](docs/screenshot.png)
+![The quote and the issued policy side by side, with the six changed lines marked](docs/screenshot.png)
 
 ## The problem
 
@@ -20,26 +20,35 @@ Somebody at the insurance agency has to catch that by reading. Keystone does the
 4. You decide on each one: ask the carrier, accepted, or not an issue.
 5. It writes the email to the carrier, a note for the client and a record for the file.
 
-Your files are read in your browser and are never uploaded. There is no server, no account and no AI model. The rules are in [`engine.js`](engine.js), so the same documents always give the same result. (`app.js` also holds an optional step that asks Claude to read the wording. It only appears when the page runs inside Claude, never on the public site.)
+Your files are read in your browser and are never uploaded. There is no server, no account and no AI model. The rules are in [`src/engine.js`](src/engine.js), so the same documents always give the same result.
 
 ## Try it
 
-Use the [live site](https://keystone-policy-check.vercel.app), or run it yourself with any web server:
+Use the [live site](https://keystone-policy-check.vercel.app), or run it yourself:
 
 ```
-npm start        # then visit http://localhost:8080
+npm install
+npm run dev
 ```
 
-It opens with a made-up account already checked. The same three PDFs are in [`samples/`](samples) if you want to upload them yourself.
+It opens with a made-up account already checked. The same three PDFs are in [`public/samples`](public/samples) if you want to upload them yourself.
+
+![A finding, with the exact line marked on the page](docs/finding.png)
 
 ## How it works
 
 | Step | Where | What happens |
 |---|---|---|
-| Read | `readPage` | PDF.js gives loose bits of text with positions. These are joined into lines. |
+| Read | `readPage` in [`src/engine.js`](src/engine.js) | PDF.js gives loose bits of text with positions. These are joined into lines. |
 | Understand | `readDoc` | Lines become terms, such as "building limit, location 1, $2,400,000", each with its page. |
 | Compare | `compare` | Terms are matched across documents and sorted into resolve, confirm or note. |
-| Show | `app.js` | The findings, the highlighted page and the three documents to send. |
+| Show | [`src/App.jsx`](src/App.jsx) | The findings, the marked page and the three documents to send. |
+
+The interface is React with [Astryx](https://github.com/meta/astryx), Meta's open-source design system, and a custom theme in [`src/theme`](src/theme). The colours come from old multi-part insurance forms: yellow is always the quote, white the issued policy, pink last year's policy.
+
+## Privacy
+
+There is no server. The site's security headers also stop the page from sending data anywhere else, and fonts are served from the site itself. Saved checks stay in your browser until you delete them.
 
 ## Limits
 
@@ -55,10 +64,10 @@ It opens with a made-up account already checked. The same three PDFs are in [`sa
 npm test
 ```
 
-The tests draw real PDFs, read them back the way an upload is read, change one thing at a time and check that it is caught. No dependencies to install.
+The tests draw real PDFs, read them back the way an upload is read, change one thing at a time and check that it is caught.
 
 ## Built by
 
 [Kartikay Giri](https://www.linkedin.com/in/kartikay-giri-144663262), working with Claude as the coding assistant.
 
-[MIT licence](LICENSE). The files in [`lib/`](lib) are third-party and keep their own licences.
+[MIT licence](LICENSE).

@@ -1,6 +1,4 @@
 /* A made-up account. The three documents are drawn as real PDFs in the browser and then read by the same engine as an upload. */
-(function (root) {
-'use strict';
 const who = 'Harbor & Pine Cabinetry LLC', co = 'Northgate Example Insurance Company';
 /* line kinds: H title, h heading, r row [[x,text],...], p paragraph, n small note */
 const top = (title, name, num, a, b) => [['H', title], ['n', co], ['r', [[54, 'Named Insured:'], [170, name]]], ['r', [[54, 'Mailing Address:'], [170, '418 Dock Street, Tacoma, WA 98402']]], ['r', [[54, 'Policy Number:'], [170, num]]], ['r', [[54, 'Policy Period:'], [170, `From ${a} to ${b}`]]]];
@@ -42,6 +40,4 @@ function draw(jsPDF, spec) {
   });
   return new Uint8Array(d.output('arraybuffer'));
 }
-const api = { DOCS, draw };
-if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KeystoneSample = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+export { DOCS, draw };

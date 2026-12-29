@@ -2,8 +2,6 @@
    readPage(items,w,h,n) turns pdf.js text items into lines with positions.
    readDoc(pages) pulls out terms, forms and policy details, each with its page and line.
    compare({quote,issued,expiring}) returns findings and a full comparison table. */
-(function (root) {
-'use strict';
 
 /* ---------- 1. Text to lines ---------- */
 function readPage(items, w, h, n) {
@@ -518,6 +516,4 @@ function compare(docs) {
     counts: { same: T.filter(t => t.st === 'same').length + FT.filter(t => t.st === 'same').length } };
 }
 
-const api = { readPage, readDoc, compare, flow, valuesIn, DN, nice };
-if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Keystone = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+export { readPage, readDoc, compare, flow, valuesIn, DN, nice };

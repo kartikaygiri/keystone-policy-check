@@ -1,4 +1,4 @@
-/* A made-up account. The three documents are drawn as real PDFs in the browser and then read by the same engine as an upload. */
+/* Two made-up accounts. Their documents are drawn as real PDFs in the browser and then read by the same engine as an upload. */
 const who = 'Harbor & Pine Cabinetry LLC', co = 'Northgate Example Insurance Company';
 /* line kinds: H title, h heading, r row [[x,text],...], p paragraph, n small note */
 const top = (title, name, num, a, b) => [['H', title], ['n', co], ['r', [[54, 'Named Insured:'], [170, name]]], ['r', [[54, 'Mailing Address:'], [170, '418 Dock Street, Tacoma, WA 98402']]], ['r', [[54, 'Policy Number:'], [170, num]]], ['r', [[54, 'Policy Period:'], [170, `From ${a} to ${b}`]]]];
@@ -25,6 +25,31 @@ const DOCS = {
     [...forms(base('12 19', { g37: 1 }))] ] }
 };
 
+/* Second made-up account. It copies the habits of real carrier policies: the $ sign in its own column, form numbers run
+   together, long names on two lines, pages of plain wording, and endorsements that carry small limits of their own. */
+const H = { name: ['JUNIPER FLATS HOMEOWNERS', 'ASSOCIATION INC.'], co: 'Prairie Crest Example Insurance Company', ag: 'Example Agency Partners LLC' };
+const money = (l, v) => ['r', [[54, l], ...(/^[\d,]+$/.test(v) ? [[400, '$'], [430, v]] : [[430, v]])]];
+const decTop = (t, num, a, b) => [['H', t], ['r', [[54, 'Company Providing Coverage: ' + H.co]]], ['r', [[54, 'Named Insured and Mailing Address:'], [330, 'Agency: 004417']]], ['r', [[54, H.name[0]], [330, H.ag]]], ['r', [[54, H.name[1]], [330, '20 Example Plaza']]], ['r', [[54, '75 Clubhouse Loop'], [330, 'Longmont, CO 80501']]], ['r', [[54, 'Longmont, CO 80504']]], ['r', [[54, 'Policy Number: ' + num], [330, 'Payment Plan: Annual']]], ['r', [[54, `Policy Period: From ${a} To ${b}`], [330, '12:01 A.M. standard time']]]];
+const hoaGl = med => [['h', 'COMMERCIAL GENERAL LIABILITY COVERAGE'], ['r', [[54, 'Occurrence form'], [400, 'Limits of insurance']]], money('General Aggregate (except Products-Completed Operations Limit)', '2,000,000'), money('Products-Completed Operations Aggregate Limit', '2,000,000'), money('Personal and Advertising Injury Limit', '1,000,000'), money('Each Occurrence Limit', '1,000,000'), money('Damage to Premises Rented to You', '100,000'), money('Medical Payments Limit (any one person)', med)];
+const hoaMore = fid => [['h', 'DIRECTORS AND OFFICERS LIABILITY COVERAGE'], money('Each Wrongful Act', '1,000,000'), money('Aggregate', '1,000,000'), ['h', 'CRIME COVERAGE'], money('Employee Theft Limit (includes the property manager)', fid)];
+const site2 = (n, addr, bl, bp) => [['r', [[54, `PREMISES LOCATION NO.: 00${n}`], [230, 'BUILDING NO.: 001'], [350, addr]]], ['b', [[54, 'Coverage'], [240, 'Limit'], [330, 'Valuation'], [430, 'Coinsurance']]], ['r', [[54, 'BUILDING'], [228, '$'], [240, bl], [330, 'RC*'], [430, '80%']]], ...(bp ? [['r', [[54, 'BUSINESS PERSONAL PROPERTY'], [228, '$'], [240, bp], [330, 'RC*'], [430, '80%']]]] : []), ['n', '*Replacement Cost']];
+const hoaProp = (wind, two, up) => [['h', 'COMMERCIAL PROPERTY COVERAGE'], ['r', [[54, 'DEDUCTIBLE AMOUNT: Property Coverage: $ 5,000 per occurrence.']]], ['r', [[54, `Wind and Hail Deductible: ${wind} of the building limit`]]], ...site2(1, '75 Clubhouse Loop, Longmont, CO 80504', up ? '1,180,000' : '1,240,000', '60,000'), ...(two ? site2(2, '110 Pool Lane, Longmont, CO 80504', '185,000') : [])];
+const compact = l => [['h', 'SCHEDULE OF FORMS AND ENDORSEMENTS'], ...l.map(f => ['r', [[54, f[0]], [150, f[1]]]])];
+const spaced = l => compact(l.map(f => [f[0].replace(/^(..)(..)(..) (..)(..)$/, '$1 $2 $3 $4 $5'), f[1]]));
+const hf = x => [['IL0017 1198', 'COMMON POLICY CONDITIONS'], ['CG0001 0413', 'COMMERCIAL GENERAL LIABILITY COVERAGE FORM'], ['CG2147 1207', 'EMPLOYMENT-RELATED PRACTICES EXCLUSION'], ...(x.med ? [['CG2135 1001', 'EXCLUSION - COVERAGE C - MEDICAL PAYMENTS']] : []), ['CP0010 1012', 'BUILDING AND PERSONAL PROPERTY COVERAGE FORM'], ['CP1030 0917', 'CAUSES OF LOSS - SPECIAL FORM'], ['PC7022 0518', 'VOLUNTARY PROPERTY DAMAGE'], ...(x.roof ? [['PC4510 0125', 'LIMITATION - ROOF SURFACING PAID AT ACTUAL CASH VALUE']] : [])];
+const endt = (num, part, code, title, body) => [['n', `POLICY NUMBER: ${num}        ${part}`], ['n', code], ['n', 'THIS ENDORSEMENT CHANGES THE POLICY. PLEASE READ IT CAREFULLY.'], ['h', title], ...body];
+const wording = [['H', 'Conditions'], ...['Sample wording, written for this demonstration.', 'You must tell us as soon as practicable about any event that may lead to a claim. We may ask you for records, and you must keep them for the policy period and two years after it.', 'We will pay reasonable costs that you have at our request. This includes up to $250 a day for loss of earnings because of time off from work, and up to $250 for the cost of a bail bond.', 'We may inspect the property, but we do not have to. If you have other insurance for the same loss, we will share the loss in proportion to the limits.', 'You may cancel this policy by writing to us. If we cancel, we will write to the first named insured at the address in the declarations and give the reason.', 'Your rights under this policy may not be transferred unless we agree in writing. You must not give up any right to recover from others after a loss.', 'If the premium depends on an audit, you must send us copies of the records that we ask for. An unpaid audit may lead to a charge of up to $25,000.'].flatMap(t => [['p', t], ['p', t.replace(/^You must/, 'In the same way, you must').replace(/^We /, 'As stated above, we ')]])];
+const vpd = num => endt(num, 'COMMERCIAL GENERAL LIABILITY', 'PC 70 22 05 18', 'VOLUNTARY PROPERTY DAMAGE', [['p', 'This endorsement modifies insurance provided under the general liability part.'], ['h', 'SCHEDULE'], money('Each Occurrence Limit', '1,000'), money('Aggregate Limit', '5,000'), money('Deductible', '250'), ['p', 'Information required to complete this Schedule, if not shown above, will be shown in the Declarations.'], ['p', '1. Sample wording. At your request, we will pay for damage to the property of others that you cause by accident.']]);
+const hp = v => [['h', 'PREMIUM SUMMARY'], money('Total Advance Annual Policy Premium', v)];
+const HOA = {
+  quote: { file: 'Juniper-Flats-quote.pdf', pages: [[...decTop('Insurance Proposal', 'Quote 2026-3381', '09/15/2026', '09/15/2027'), ...hoaGl('5,000'), ...hoaMore('150,000')], [...hoaProp('1%', 1), ...hp('14,860')], spaced(hf({}))] },
+  issued: { file: 'Juniper-Flats-issued-policy.pdf', pages: [[...decTop('Common Policy Declarations', '118264H', '09/15/2026', '09/15/2027'), ...hoaGl('Excluded'), ...hoaMore('25,000')], [...hoaProp('2%', 0), ...hp('14,860')], compact(hf({ med: 1, roof: 1 })), wording, vpd('118264H'),
+    endt('118264H', 'COMMERCIAL PROPERTY', 'PC 45 10 01 25', 'LIMITATION - ROOF SURFACING PAID AT ACTUAL CASH VALUE', [['p', 'This endorsement modifies insurance provided under the property part.'], ['p', 'A. Sample wording. For loss to roof surfacing caused by wind or hail, we will pay the actual cash value on the date of the loss. Replacement cost does not apply to roof surfacing.'], ['p', 'B. We will not pay for marks or dents that do not let water in.']])] },
+  expiring: { file: 'Juniper-Flats-expiring-policy.pdf', pages: [[...decTop('Common Policy Declarations', '109377H', '09/15/2025', '09/15/2026'), ...hoaGl('5,000'), ...hoaMore('150,000')], [...hoaProp('1%', 1, 1), ...hp('13,410')], compact(hf({})), wording, vpd('109377H')] }
+};
+/* `pick` is the finding that opens first. */
+const ACCOUNTS = { cabinet: { label: 'Cabinet maker', docs: DOCS, pick: /water damage/ }, hoa: { label: 'Homeowners association', docs: HOA, pick: /wind and hail/ } };
+
 function draw(jsPDF, spec) {
   const d = new jsPDF({ unit: 'pt', format: 'letter' }); let first = true;
   spec.pages.forEach((pg, i) => {
@@ -40,4 +65,4 @@ function draw(jsPDF, spec) {
   });
   return new Uint8Array(d.output('arraybuffer'));
 }
-export { DOCS, draw };
+export { DOCS, HOA, ACCOUNTS, draw };

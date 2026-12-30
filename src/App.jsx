@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { Banner } from '@astryxdesign/core/Banner';
 import { compare } from './engine.js';
-import { DOCS } from './sample.js';
+import { ACCOUNTS } from './sample.js';
 import { readPdf } from './pdf.js';
 import { ROLES } from './words.js';
 import Spot from './Spot.jsx';
@@ -14,7 +14,7 @@ const store = {
   get() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
   set(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); return true; } catch { return false; } },
 };
-const EMPTY = { files: {}, docs: {}, res: null, act: {}, edited: {}, sel: null, side: 'now', filt: 'open', tab: 'carrier', by: '', isSample: false, at: '' };
+const EMPTY = { files: {}, docs: {}, res: null, act: {}, edited: {}, sel: null, side: 'now', filt: 'open', tab: 'carrier', by: '', isSample: false, account: 'cabinet', at: '' };
 const go = id => requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
 
 export default function App() {
@@ -22,27 +22,27 @@ export default function App() {
   const [wide, setWide] = useState(() => matchMedia('(min-width: 901px)').matches), job = useRef(0);
   const set = useCallback(p => setS(o => ({ ...o, ...p })), []);
 
-  const run = useCallback(async (files, isSample = false) => {
+  const run = useCallback(async (files, account = '') => {
     if (!files.issued) return setMsg({ bad: 1, t: 'Add the issued policy first. Everything is checked against it.' });
     if (!files.quote && !files.expiring) return setMsg({ bad: 1, t: 'Add the quote or last year\u2019s policy as well, so there is something to compare with.' });
-    const my = ++job.current; setMsg(null); setBusy('Reading');
+    const my = ++job.current, isSample = !!account; setMsg(null); setBusy('Reading');
     try {
       const docs = {};
       for (const [r] of ROLES) if (files[r]) docs[r] = await readPdf(files[r], r, t => my === job.current && setBusy(t));
       if (my !== job.current) return;
       const res = compare(Object.fromEntries(Object.entries(docs).map(([k, d]) => [k, d.model]))), i = docs.issued.model;
-      const water = isSample && res.findings.find(f => /water damage/.test(f.title)), n = Object.keys(i.terms).length + Object.keys(i.forms).length;
-      setS(o => ({ ...EMPTY, by: o.by, files: isSample ? {} : files, docs, res, isSample, at: new Date().toISOString(), sel: (water || res.findings[0])?.id ?? null }));
+      const first = isSample && res.findings.find(f => ACCOUNTS[account].pick.test(f.title)), n = Object.keys(i.terms).length + Object.keys(i.forms).length;
+      setS(o => ({ ...EMPTY, by: o.by, files: isSample ? {} : files, docs, res, isSample, account: account || o.account, at: new Date().toISOString(), sel: (first || res.findings[0])?.id ?? null }));
       if (n < 4) setMsg({ bad: 1, t: `Only ${n} terms could be read in the issued policy. Keystone may not know its layout yet, so do not rely on this result.` });
       if (!isSample) go('res');
     } catch (e) { if (my === job.current) setMsg({ bad: 1, t: e.message }); } finally { if (my === job.current) setBusy(''); }
   }, []);
 
-  const loadSample = useCallback(async () => {
+  const loadSample = useCallback(async (account = 'cabinet') => {
     try {
       const files = {};
-      for (const [r] of ROLES) { const name = DOCS[r].file, x = await fetch('/samples/' + name); if (!x.ok) throw 0; files[r] = new File([await x.blob()], name, { type: 'application/pdf' }); }
-      await run(files, true);
+      for (const [r] of ROLES) { const name = ACCOUNTS[account].docs[r].file, x = await fetch('/samples/' + name); if (!x.ok) throw 0; files[r] = new File([await x.blob()], name, { type: 'application/pdf' }); }
+      await run(files, account);
     } catch { setMsg({ bad: 1, t: 'The sample could not be loaded. Check your connection, or add your own PDFs.' }); }
   }, [run]);
 
@@ -76,7 +76,7 @@ export default function App() {
     <>
       <header className="top"><div className="wrap"><a className="brand" href="#main">Keystone</a><nav><a href="#tool">Check a policy</a><a href="#how">How it works</a><a href={REPO}>GitHub</a></nav></div></header>
       <main id="main">
-        <Spot onSee={async () => { if (!s.isSample) await loadSample(); go('res'); }} onOwn={own} />
+        <Spot onSee={async () => { if (!s.isSample || s.account !== 'cabinet') await loadSample('cabinet'); go('res'); }} onOwn={own} />
 
         <section className="band" id="tool">
           <div className="wrap">
@@ -87,10 +87,10 @@ export default function App() {
             ))}</div>
             <div className="acts">
               <Button variant="primary" size="lg" label="Check the policy" isLoading={!!busy && !s.isSample && !!ready} onClick={() => run(s.files)} />
-              {!s.isSample && <Button variant="ghost" size="lg" label="Load the sample" onClick={loadSample} />}
               {recent.length > 0 && <Button variant="ghost" size="lg" label="Recent checks" aria-expanded={openRecent} onClick={() => setOpenRecent(!openRecent)} />}
               <a className="quietlink" href="/samples/keystone-sample-pdfs.zip" download>Get sample PDFs to try</a>
             </div>
+            <div className="samples" role="group" aria-label="Sample accounts"><span>Or open a sample:</span>{Object.entries(ACCOUNTS).map(([id, a]) => <Button key={id} variant="secondary" label={a.label} aria-pressed={s.isSample && s.account === id} onClick={async () => { await loadSample(id); go('res'); }} />)}</div>
             <p className="quiet" role="status">{busy}</p>
             {msg && <Banner status="error" title={msg.t} />}
             {openRecent && recent.length > 0 && (
@@ -108,7 +108,7 @@ export default function App() {
               <p>Keystone joins the loose text in a PDF back into lines and remembers where each one sits. It picks out limits, deductibles, dates, locations and form numbers, matches each with the same term in the quote, and sorts the differences by how much they matter.</p>
               <p>It follows fixed rules, not an AI model, so the same documents always give the same answer. The rules are <a href={REPO}>open source</a>.</p></div>
             <div><h2>What it can’t do yet</h2>
-              <ul><li>It has only been tested on made-up policies, not on a real insurer’s.</li><li>It can’t read scanned pages.</li><li>It doesn’t compare wording that has no number in it. Read any new endorsement yourself.</li><li>It doesn’t give coverage advice. A licensed person should confirm each point.</li></ul></div>
+              <ul><li>It has been tested on two real policies from different insurers, plus made-up accounts. Other layouts may be read wrongly.</li><li>It can’t read scanned pages.</li><li>It doesn’t compare wording that has no number in it. Read any new endorsement yourself.</li><li>It doesn’t give coverage advice. A licensed person should confirm each point.</li></ul></div>
           </div>
         </section>
       </main>

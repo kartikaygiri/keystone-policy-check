@@ -62,3 +62,45 @@ test('every finding that points at a page quotes a line from it', async () => {
   const r = await check(S.DOCS);
   for (const f of r.findings) for (const s of [f.was, f.now]) if (s && s.ev) { assert.ok(s.ev.p >= 1); assert.ok(s.ev.t.trim().length > 0); }
 });
+
+/* ---------- layouts seen in real carrier policies ---------- */
+const hoaAsPolicy = () => copy(S.HOA.quote);
+
+test('the homeowners sample gives exactly the expected findings', async () => {
+  const r = await check(S.HOA), t = titles(r);
+  for (const re of [/medical expense limit was quoted, but the policy excludes it/, /employee theft limit is lower/, /Building limit \(location 2, building 1\) was quoted but not found/, /wind and hail deductible is higher/, /New exclusion or limitation: CG 21 35/, /New exclusion or limitation: PC 45 10/, /Total premium changed/]) assert.match(t, re);
+  assert.equal(r.findings.length, 7);
+});
+
+test('a small limit in an endorsement does not replace the main limit', async () => {
+  const r = await check(S.HOA), at = n => r.terms.find(x => x.name === n);
+  assert.equal(at('General liability each occurrence').issued.v, '$1,000,000');
+  assert.equal(at('Voluntary property damage: each occurrence').issued.v, '$1,000');
+});
+
+test('dollar amounts inside policy wording are not read as limits', async () => {
+  const r = await check(S.HOA);
+  assert.ok(!r.terms.some(x => x.issued && ['$250', '$25,000'].includes(x.issued.v) && !/voluntary|employee theft/i.test(x.name)));
+});
+
+test('a long name on two lines, and the insurer rather than the agency, are read', async () => {
+  const { meta } = await check(S.HOA);
+  assert.equal(meta.insured, 'JUNIPER FLATS HOMEOWNERS ASSOCIATION INC.');
+  assert.equal(meta.carrier, 'Prairie Crest Example Insurance Company');
+});
+
+test('form numbers match however they are spaced', async () => {
+  const r = await check({ quote: S.HOA.quote, issued: edit(hoaAsPolicy(), 'CG 00 01 04 13', 'CG0001 0413') });
+  assert.deepEqual(r.findings, []);
+});
+
+test('a declarations page with a copyright footer is still read', async () => {
+  const issued = hoaAsPolicy(); issued.pages[0].push(['n', 'Includes copyrighted material of an example bureau, with its permission.']);
+  const r = await check({ quote: S.HOA.quote, issued });
+  assert.deepEqual(r.findings, []);
+});
+
+test('a limit with the dollar sign in its own column is compared', async () => {
+  const r = await check({ quote: S.HOA.quote, issued: edit(hoaAsPolicy(), '"100,000"', '"50,000"') });
+  assert.deepEqual(r.findings.map(f => f.now.v), ['$50,000']);
+});

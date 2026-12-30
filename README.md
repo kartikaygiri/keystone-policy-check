@@ -31,7 +31,7 @@ npm install
 npm run dev
 ```
 
-It opens with a made-up account already checked. The same three PDFs are in [`public/samples`](public/samples) if you want to upload them yourself.
+It opens with a made-up account already checked. There are two samples: a cabinet maker with a tidy policy, and a homeowners association laid out the way real insurers do it. All six PDFs are in [`public/samples`](public/samples) if you want to upload them yourself.
 
 ![A finding, with the exact line marked on the page](docs/finding.png)
 
@@ -52,7 +52,7 @@ There is no server. The site's security headers also stop the page from sending 
 
 ## Limits
 
-- **Not proven on real policies yet.** It has been tested on made-up accounts only.
+- **Only lightly tested on real policies.** It has been run on two real, publicly posted policies from different insurers (40 and 96 pages). Each was compared with an altered copy of itself, with eight planted differences in total; it found all eight and raised no false alarms. It has not yet been tried on a real quote with the policy that followed it, and other insurers' layouts may be read wrongly. Those two policies are not in this repository, because they name real organisations and contain copyrighted wording.
 - **Scanned PDFs don't work**, because they contain no text.
 - **Wording changes without a number are not compared.** Read any new endorsement yourself.
 - **Unusual layouts can hide a term.** Keystone lists dollar amounts it could not place.
@@ -64,7 +64,7 @@ There is no server. The site's security headers also stop the page from sending 
 npm test
 ```
 
-The tests draw real PDFs, read them back the way an upload is read, change one thing at a time and check that it is caught.
+The tests draw PDFs, read them back the way an upload is read, change one thing at a time and check that it is caught.
 
 ## Built by
 

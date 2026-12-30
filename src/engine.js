@@ -50,6 +50,7 @@ const SECTIONS = [
   ['UMB', /umbrella|excess liability|follow(ing)? form excess/i, 'Umbrella'],
   ['CYB', /\bcyber|data breach|network security/i, 'Cyber'],
   ['EPL', /employment practices/i, 'Employment practices'],
+  ['DO', /directors'? (and|&) officers|\bD ?& ?O\b/i, 'Directors and officers'],
   ['PRO', /professional liability|errors (and|&) omissions/i, 'Professional liability'],
   ['AUTO', /business auto|commercial auto|automobile liability|covered autos/i, 'Auto'],
   ['IM', /inland marine|equipment floater|contractors'? equipment|installation floater/i, 'Inland marine'],
@@ -77,8 +78,9 @@ const CONCEPTS = [
   ['bi', /business income|loss of income|extra expense/i, 'business income', 'PROP'],
   ['tib', /tenant'?s? improvement|improvements (and|&) betterments/i, 'tenant improvements', 'PROP'],
   ['bpp', /business personal property|\bBPP\b|^contents|personal property of (the )?insured/i, 'business personal property', 'PROP'],
-  ['bldg', /^buildings?\b|building (limit|coverage)/i, 'building', 'PROP'],
+  ['bldg', /^buildings?\b(?! glass)|building (limit|coverage)/i, 'building', 'PROP'],
   ['mold', /mou?ld|fung/i, 'mold and fungi', ''],
+  ['fid', /employee (theft|dishonesty)|fidelity/i, 'employee theft', 'CRM'],
   ['theft', /\btheft\b/i, 'theft', ''],
   ['spoil', /spoilage/i, 'spoilage', 'PROP'],
   ['debris', /debris/i, 'debris removal', 'PROP'],
@@ -93,7 +95,8 @@ const CONCEPTS = [
   ['eldp', /disease.{0,14}policy|policy limit.{0,10}disease/i, 'disease, policy limit', 'WC'],
   ['elde', /disease.{0,14}(employee|person)/i, 'disease, each employee', 'WC'],
   ['aop', /all other (perils|causes)|\bAOP\b/i, 'all other perils', 'PROP'],
-  ['occ', /(each|per|any one) (occurrence|claim|wrongful act|loss)|occurrence limit|^occurrence/i, 'each occurrence', ''],
+  ['occ', /(each|per|any one) (occurrence|claim|loss)|occurrence limit|^occurrence/i, 'each occurrence', ''],
+  ['wact', /each wrongful act/i, 'each wrongful act', ''],
   ['agg', /aggregate/i, 'aggregate', ''],
   ['blanket', /blanket/i, 'blanket limit', 'PROP'],
   ['tria', /terroris|\bTRIA\b/i, 'terrorism', '']
@@ -126,7 +129,7 @@ function formKind(code, title) {
 }
 
 /* ---------- 3. Values ---------- */
-const VAL = /(\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:million|mil|MM|M|K|thousand)\b)?)|(\b\d{1,3}(?:\.\d+)?\s?%)|(\b\d{1,3}(?:,\d{3})+\b)|(\b(?:replacement cost|actual cash value|agreed value|agreed amount|RCV|ACV)\b)|(\b(?:included|excluded|not covered|not included|declined)\b)/ig;
+const VAL = /(\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:million|mil|MM|M|K|thousand)\b)?)|(\b\d{1,3}(?:\.\d+)?\s?%)|(\b\d{1,3}(?:,\d{3})+\b)|(\b(?:replacement cost|actual cash value|agreed value|agreed amount|RCV|ACV)\b|\bRC(?=\*))|(\b(?:included|excluded|not covered|not included|declined)\b)/ig;
 function valuesIn(t) {
   const out = []; let m; VAL.lastIndex = 0;
   while ((m = VAL.exec(t))) {
@@ -136,8 +139,9 @@ function valuesIn(t) {
       num = parseFloat(raw.replace(/[^\d.]/g, ''));
       if (/(million|mil|MM|M)$/i.test(raw) && num < 10000) num *= 1e6; else if (/(K|thousand)$/i.test(raw)) num *= 1e3;
     } else if (k === 'pct') num = parseFloat(raw);
-    else if (k === 'basis') num = /replacement|RCV/i.test(raw) ? 'Replacement cost' : /actual|ACV/i.test(raw) ? 'Actual cash value' : 'Agreed value';
+    else if (k === 'basis') num = /replacement|^RC/i.test(raw) ? 'Replacement cost' : /actual|ACV/i.test(raw) ? 'Actual cash value' : 'Agreed value';
     else num = /^included/i.test(raw) ? 'Included' : 'Not covered';
+    if (k === 'money' && (/^\s*(billion|trillion)/i.test(t.slice(m.index + m[0].length)) || /\bper\s+$/i.test(t.slice(0, m.index)))) continue;
     out.push({ raw, k, num, a: m.index, b: m.index + m[0].length, dollar: !!m[1] });
   }
   return out;
@@ -150,8 +154,9 @@ const HEAD = /\b(limits?|amount|coinsurance|co-ins|valuation|basis|deductible|re
 function typeOf(label, head, v, ctx) {
   const h = head || '', s = label + ' ' + h;
   if (v.k === 'basis') return 'val';
+  if (/\bpremium\b/i.test(label) && v.k === 'money' && !/deductible/i.test(label)) return 'prem';
   if (/co-?ins/i.test(h) || (v.k === 'pct' && /co-?insurance/i.test(s))) return 'coins';
-  if (/deductible|retention|\bSIR\b|self.insured/i.test(h) || (!/limit|premium/i.test(h) && /deductible|retention|\bSIR\b|self.insured/i.test(label))) return 'ded';
+  if (/deductible|retention|\bSIR\b|self.insured/i.test(h) || (!/premium/i.test(h) && /deductible|retention|\bSIR\b|self.insured/i.test(label))) return 'ded';
   if (/premium/i.test(h) || /premium|surcharge|\bfee\b|\btax(es)?\b/i.test(label) || (/premium/i.test(ctx) && !/limit/i.test(ctx) && !h)) return 'prem';
   if (/payroll|receipts|\bsales\b|revenue|exposure|square f/i.test(label)) return 'expo';
   if (v.k === 'pct') return /wind|hail|storm|quake|hurricane/i.test(label) ? 'ded' : '';
@@ -161,7 +166,7 @@ function conceptOf(label) {
   for (const [k, re] of CONCEPTS) if (re.test(label)) return k;
   return '';
 }
-const STOP = /\b(limits?|of|insurance|the|any|one|coverage|sub-?limit|amount|total|for|to|and|or|a|per|applicable|deductible|retention|premium|estimated|annual|property|policy|liability|general|commercial|your|you|each)\b/gi;
+const STOP = /\b(limits?|of|insurance|the|any|one|coverage|sub-?limit|amount|total|for|to|and|or|a|per|applicable|deductible|retention|premium|estimated|annual|property|policy|liability|general|commercial|your|you|each|advance)\b/gi;
 const slug = l => l.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z ]/g, ' ').replace(STOP, ' ').replace(/\s+/g, ' ').trim();
 
 /* ---------- 4. Read one document ---------- */
@@ -176,14 +181,31 @@ function datesIn(t) {
   return out;
 }
 const ev = (l, s) => ({ p: l.p, t: l.t, x: l.x, y: l.y, w: l.w, h: l.s, ...(s || {}) });
-const FORM = /\b([A-Z]{2,3})[ -]?(\d{2})[ -]?(\d{2})[ -]\(?(0[1-9]|1[0-2])[ \/-]?(\d{2})\)?(?!\d)/g;
+const FORM = /\b([A-Z]{2,3})[ -]?(\d{2}|[A-Z][A-Z0-9])[ -]?(\d{2})[ -]{1,3}\(?(0[1-9]|1[0-2])[ \/-]?(\d{2})\)?(?!\d)/g;
 const WCF = /\bWC (\d{2}) (\d{2}) (\d{2})(?: ?([A-Z])\b)?/g;
 const FHEAD = /(forms?|endorsements?).{0,40}(schedule|list|attached|applicable|made (a )?part|included)|schedule of (forms|endorsements)|forms (and|&) endorsements|policy forms/i;
 const OWNF = /^([A-Z]{2,5}[- ]?\d{2,6}(?:[- ]\d{2,4})?[A-Z]?)\s*(?:\(?((?:0[1-9]|1[0-2])[\/ -]\d{2,4})\)?)?\s+([A-Za-z].{4,})$/;
 
+/* What a page is: 'dec' (declarations, quotes, schedules), 'endt' (first page of an endorsement) or 'form' (policy wording). */
+function kindOf(pg, prev, role) {
+  const T = pg.lines.map(l => l.t), all = T.join(' '), heading = t => words(t) <= 9 && !PROSE.test(t) && !/[,;]$|\b(in|the|these|this) (the )?declarations/i.test(t) && /\bdeclarations\b|quotation|\bquote\b|proposal|\bbinder\b|schedule of|listing of forms/i.test(t);
+  if (/this endorsement (changes the policy|modifies insurance)/i.test(all)) return 'endt';
+  const m = /\bpage:?\s*(\d+)\s*of\s*(\d+)/i.exec(T.slice(-4).join(' ') + ' ' + T.slice(0, 2).join(' '));
+  if (!pg.twoCol && T.slice(0, 14).some(heading)) return 'dec';
+  if (m && +m[1] > 1 && prev && prev !== 'dec') return 'form';
+  if (/copyrighted material|insurance services office|\u00a9|iso properties/i.test(all) || pg.twoCol) return 'form';
+  if (role === 'quote') return 'dec';
+  return T.filter(t => PROSE.test(t)).length >= 5 && words(all) > 260 ? 'form' : 'dec';
+}
+function endtTitle(pg) {
+  const T = pg.lines.map(l => l.t), a = T.findIndex(t => /this endorsement changes the policy/i.test(t)), b = T.findIndex(t => /this endorsement modifies/i.test(t));
+  const from = a >= 0 ? a + 1 : 0, to = b > from ? b : from + 3;
+  return clean(T.slice(from, to).filter(t => !/policy number|^this endorsement|please read/i.test(t) && !(FORM.lastIndex = 0, FORM.test(t)) && words(t) < 12).slice(0, 2).join(' '));
+}
+
 function readDoc(pages, role) {
   const terms = [], forms = {}, meta = {}, loose = [], locs = [], titles = [];
-  let sec = '', ctx = '', loc = '', inForms = false, head = null;
+  let sec = '', ctx = '', loc = '', inForms = false, head = null, kind = '', scope = '', schedOn = false, dedY = -1;
   const add = (type, sect, con, label, v, l, how) => {
     if (!type) return;
     const c = CONCEPTS.find(c => c[0] === con);
@@ -191,50 +213,58 @@ function readDoc(pages, role) {
     if (con === 'med' && !s) s = 'GL';
     const nm = con || slug(label) || (type === 'ded' ? 'policy' : type === 'prem' ? 'total' : '');
     if (!nm) return;
-    const lo = s === 'PROP' && type !== 'prem' ? loc : '';
+    if (type === 'prem' && v.k === 'word') return;
+    let lo = s === 'PROP' && type !== 'prem' ? loc : '';
+    /* a limit in an endorsement's own schedule belongs to that endorsement, not to the policy */
+    if (scope && how !== 'sentence' && !(PERIL.has(con) && conceptOf(scope) === con)) { if (type === 'prem') return; lo = 'E:' + scope; }
     terms.push({ key: [s, type, nm, lo].join('|'), s, type, con: nm, known: !!con, loc: lo, label: clean(label), raw: v.raw, num: v.num, k: v.k, how: how || 'row', ev: ev(l) });
   };
 
   for (const pg of pages) {
-    head = null;
-    const fl = flow(pg);
+    head = null; dedY = -1;
+    kind = kindOf(pg, kind, role); scope = kind === 'endt' ? endtTitle(pg) || 'Endorsement' : ''; schedOn = true;
+    const fl = flow(pg), decl = kind === 'dec' && (pg.n <= 4 || /declarations|named insured/i.test(pg.lines.slice(0, 14).map(l => l.t).join(' ')));
     for (let i = 0; i < fl.length; i++) {
       const l = fl[i], t = l.t;
       if (/^page \d+( of \d+)?$/i.test(t)) continue;
-      readMeta(l, fl[i + 1], pg.n);
+      if (decl) readMeta(l, fl[i + 1], fl, i);
 
       /* forms */
       let m, hit = false; const T = t.toUpperCase() === t ? t : t;
       FORM.lastIndex = 0;
       while ((m = FORM.exec(T))) {
         if (/^(NO|ST|PO|OF|TO|LOC|TEL|FAX)$/.test(m[1])) continue;
-        hit = true; putForm(`${m[1]} ${m[2]} ${m[3]}`, `${m[4]} ${m[5]}`, clean(t.slice(m.index + m[0].length)), l);
+        hit = true; putForm(m[1].length === 4 ? `${m[1].slice(0, 2)} ${m[1].slice(2)} ${m[3]}` : `${m[1]} ${m[2]} ${m[3]}`, `${m[4]} ${m[5]}`, clean(t.slice(m.index + m[0].length)), l);
       }
       WCF.lastIndex = 0;
       if (!hit) while ((m = WCF.exec(T))) { hit = true; putForm(`WC ${m[1]} ${m[2]} ${m[3]}`, m[4] || '', clean(t.slice(m.index + m[0].length)), l); }
       if (FHEAD.test(t) && words(t) < 12 && !valuesIn(t).length) { inForms = true; ctx = t; continue; }
       if (inForms && !hit && (m = OWNF.exec(clean(t).replace(/\s{2,}/g, ' '))) && /\d/.test(m[1])) { hit = true; putForm(m[1].replace(/-/g, ' '), (m[2] || '').replace(/[\/-]/g, ' '), clean(m[3]), l); }
-      if (hit) { if (!valuesIn(t).length) continue; }
+      if (hit && !/\$/.test(t)) continue;
 
-      if (!hit && l.y > pg.h * 0.62 && /\b(exclusion|limitation|warranty)\b/i.test(t) && words(t) >= 2 && words(t) <= 12 && !PROSE.test(t) && !/[.;,]$|^[\da-z][.)]/i.test(t) && !valuesIn(t).length && l.segs.length === 1) titles.push({ t: clean(t), ev: ev(l) });
+      if (!hit && l.y > pg.h * 0.62 && kind !== 'form' && /\b(exclusion|limitation|warranty)\b/i.test(t) && (t.match(/[A-Z]/g) || []).length > 0.6 * (t.match(/[A-Za-z]/g) || []).length && !/ (or|and|of|under|the)$/i.test(t) && words(t) >= 2 && words(t) <= 12 && !PROSE.test(t) && !/[.;,]$|^[\da-z][.)]/i.test(t) && !valuesIn(t).length && l.segs.length === 1) titles.push({ t: clean(t), ev: ev(l) });
 
-      const L = /(?:^|\b)(?:loc(?:ation)?|premises)\s*(?:no\.?|#)?\s*(\d{1,2})\b/i.exec(t);
+      const L = /(?:^|\b)(?:loc(?:ation)?\.?|premises)\s*(?:no\.?|#)?\s*:?\s*0*(\d{1,2})\b/i.exec(t);
       if (L && !PROSE.test(t)) {
-        loc = 'L' + L[1]; const B = /b(?:ui)?ld(?:in)?g\s*(?:no\.?|#)?\s*(\d{1,2})\b/i.exec(t); if (B) loc += 'B' + B[1];
+        loc = 'L' + L[1]; const B = /b(?:ui)?ld(?:in)?g\s*(?:no\.?|#)?\s*:?\s*0*(\d{1,2})\b/i.exec(t); if (B) loc += 'B' + B[1];
         if (/\b[A-Z]{2}\s+\d{5}\b/.test(t)) locs.push({ id: loc, t: clean(t.replace(/^.*?(\d{1,2})\s*(?:b(?:ui)?ld(?:in)?g\s*#?\s*\d+)?[\s:,\-]+/i, '')), ev: ev(l) });
       }
 
+      if (kind === 'form') { if (l.segs.length > 1 && !PROSE.test(t) && words(t) < 9 && /[a-z]{3}/i.test(t) && valuesIn(t).some(v => v.dollar)) loose.push(ev(l)); if (words(t) <= 9 && !PROSE.test(t) && !valuesIn(t).length) ctx = t; continue; }
+      if (kind === 'endt') { if (/^information required to complete|^(A|1)\.\s/i.test(t)) schedOn = false; if (!schedOn) continue; }
       const vals = l.segs.map(s => valuesIn(s.t));
+      /* some carriers print the $ sign in a column of its own */
+      vals.forEach((a, k) => { const pv = l.segs[k - 1]; if (pv && /\$$/.test(pv.t)) { const small = /^\d{1,3}(\.\d\d)?$/.exec(l.segs[k].t); if (!a.length && small) a.push({ raw: small[0], k: 'money', num: parseFloat(small[0]), a: 0, b: small[0].length, dollar: true }); else if (a.length && a[0].k === 'money' && a[0].a < 2) a[0].dollar = true; } });
       const nv = vals.reduce((a, b) => a + b.length, 0);
       const strong = vals.flat().some(v => v.k !== 'word');
 
       /* headings set the coverage part */
       if (!strong) {
         const sc = words(t) <= 14 && !/exclu/i.test(t) ? sectionOf(t) : '';
-        if (sc && !(nv && sc === sec)) { if (sc !== sec) loc = sc === 'PROP' ? loc : ''; sec = sc; inForms = false; }
+        if (sc && !(nv && sc === sec)) { if (sc !== sec) { loc = sc === 'PROP' ? loc : ''; head = null; } sec = sc; inForms = false; }
         const heads = l.segs.filter(s => HEAD.test(s.t) && words(s.t) <= 5);
         if (heads.length >= 2 || (l.segs.length >= 2 && heads.length === 1 && /premium|limit/i.test(heads[0].t) && words(t) <= 8)) { head = { segs: l.segs, y: l.y }; continue; }
-        if (!nv) { if (words(t) <= 9 && !PROSE.test(t) && !/[.;]$/.test(t)) ctx = t; continue; }
+        if (!nv) { if (l.segs.length === 1 && t === t.toUpperCase() && !/[\d*]/.test(t) && words(t) <= 6) head = null; if (words(t) <= 9 && !PROSE.test(t) && !/[.;]$/.test(t)) ctx = t; continue; }
       }
 
       /* prose: a limit or deductible stated in a sentence */
@@ -273,14 +303,17 @@ function readDoc(pages, role) {
         if (basis && !h && !/valuation|basis|settlement/i.test(label) && !k.own) return;
         if (!label || words(label) > 11) return;
         if (/^(limits?|limit of insurance|amount|sublimit|deductible|per occurrence|aggregate)$/i.test(label) && ctx && conceptOf(ctx)) label = ctx + ' ' + label;
-        const ls = /exclu/i.test(label) ? '' : sectionOf(label), type = typeOf(label, h, k.v, ctx);
+        const ls = /exclu/i.test(label) ? '' : sectionOf(label); let type = typeOf(label, h, k.v, ctx);
+        /* a list of deductibles: the word is only on the first line */
+        if (type === 'ded' && !h) dedY = l.y; else if (type === 'limit' && dedY > 0 && dedY - l.y < 22 && dedY > l.y && /^per (occurrence|claim|loss)/i.test(nxt)) { type = 'ded'; label += ' deductible'; dedY = l.y; }
         if (k.v.k === 'money' && !k.v.dollar && !conceptOf(label) && !ls) return;
         let con = conceptOf(label);
-        if (type === 'prem') con = /terroris|tria/i.test(label) ? 'tria' : /tax|fee|surcharge/i.test(label) ? '' : (ls || /total|annual|policy|^premium/i.test(label)) ? 'premium' : con;
-        const sect = type === 'prem' ? (/total|estimated annual|policy premium/i.test(label) ? 'ALL' : ls || sec) : (ls || sec);
+        if (type === 'prem') { const rest = slug(label).replace(/\b(quoted?|due|package|provisional|part|auto|automobile|business|umbrella|excess|workers|compensation|cyber|crime|inland|marine|professional|employment|practices)\b/g, '').trim(); con = /terroris|tria/i.test(label) ? 'tria' : /tax|fee|surcharge/i.test(label) ? '' : rest ? '' : 'premium'; }
+        const sect = type === 'prem' ? (/total|estimated annual|policy premium|provisional/i.test(label) && !ls && con === 'premium' ? 'ALL' : ls || sec) : (ls || sec);
         used++;
         if (type === 'ded' && (/^(occ|agg)$/.test(con) || (!con && !slug(label)))) con = 'std';
         if (type === 'val' && !con && !before) return;
+        if (word && /additional insured|address shown/i.test(label)) return;
         add(type, sect, con, label, k.v, l);
       });
       if (!used && vals.flat().some(v => v.dollar)) loose.push(ev(l));
@@ -301,7 +334,7 @@ function readDoc(pages, role) {
       const vs = valuesIn(txt).filter(v => v.dollar || v.k === 'pct');
       if (!vs.length) continue;
       const at = v => { let L = mp[0][1]; for (const [o, l] of mp) if (o <= v.a) L = l; return L; };
-      const trig = /most we will pay|sub-?limit|limited to|not exceed|limit of insurance|deductible/i.test(txt);
+      const trig = kind === 'form' ? /most we will pay for/i.test(txt) : /most we will pay|sub-?limit|limited to|not exceed|limit of insurance|deductible/i.test(txt);
       const con = conceptOf(txt.slice(0, vs[0].a).split(/most we will pay|sub-?limit/i).pop()) || conceptOf(txt) || conceptOf(title);
       if (trig && con && PERIL.has(con)) {
         const ded = /deductible/i.test(txt) && !/most we will pay|sub-?limit/i.test(txt);
@@ -313,23 +346,27 @@ function readDoc(pages, role) {
   }
   function putForm(code, ed, title, l) {
     title = title.replace(/^[\s\-\u2013:]+/, '');
-    if (/\$/.test(title) || /^(page|copyright|©|includes)/i.test(title)) title = '';
+    if (/\$/.test(title) || /^\(?(page|copyright|©|includes|issued? date)/i.test(title)) title = '';
     const f = forms[code] || (forms[code] = { code, ed, title: '', ev: ev(l), n: 0 });
     f.n++;
     if (!f.ed && ed) f.ed = ed;
     if (title.length > f.title.length && title.length < 140 && !f.title) { f.title = title; f.ev = ev(l); }
   }
-  function readMeta(l, nx, n) {
+  function readMeta(l, nx, fl, at) {
     const t = l.t;
-    if (n > 4) return;
-    if (!meta.insured && /named insured/i.test(t) && !PROSE.test(t) && words(t) < 18) {
+    const C = /^(?:company providing coverage|insuring company|insurance company|insurer|carrier|issuing company|issued by|underwritten by)\s*:\s*(.*)$/i.exec(l.segs[0].t);
+    if (C && !meta._c) { const v = clean((C[1] || (nx && nx.segs[0].t) || '').replace(/[\d.\-() ]{10,}$/, '')); if (/[a-z]{3}/i.test(v) && words(v) < 10) { meta.carrier = { v, ev: ev(C[1] || !nx ? l : nx) }; meta._c = 1; } }
+    if (/named insured/i.test(t) && !PROSE.test(t) && words(t) < 18) {
       const RE = /(?:first )?named insured(?:\s*(?:and|&|\/)\s*(?:mailing )?address)?\s*:?/i, si = l.segs.findIndex(s => RE.test(s.t)), sg = l.segs[si], m = sg && RE.exec(sg.t);
       if (m) {
         let v = clean(sg.t.slice(m.index + m[0].length)), L = l; const n2 = l.segs[si + 1];
-        if (!v && n2 && (/:\s*$/.test(sg.t) || !/number|policy|reference|producer|agen(t|cy)|broker|insurer|carrier|address|period|date/i.test(n2.t))) v = clean(n2.t);
-        if (!v && nx) { v = clean(nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].t); L = nx; }
+        if (!v && n2 && !/number|policy|reference|producer|agen(t|cy)|broker|insurer|carrier|address|period|date/i.test(n2.t)) v = clean(n2.t);
+        if (!v && nx) { v = clean(nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].t); L = nx;
+          /* a long name can run onto the next lines; stop at the street address */
+          const x = nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].x;
+          for (let k = at + 2; k < at + 4 && fl[k]; k++) { const c = fl[k].segs.find(s => Math.abs(s.x - x) < 4); if (!c || /^(\d|p\.?\s?o\.? box|c\/o|and as per|dba|attn)/i.test(c.t) || /\b[A-Z]{2}\s+\d{5}/.test(c.t) || /:/.test(c.t)) break; v += ' ' + clean(c.t); } }
         v = clean(v.split(/policy (no|num|period)/i)[0]);
-        if (/[a-z]{2}/i.test(v) && words(v) < 14 && !/^(schedule|is|means|and|endorsement)\b/i.test(v)) meta.insured = { v, ev: ev(L) };
+        if (/[a-z]{2}/i.test(v) && words(v) < 14 && !/^(schedule|is|means|and|endorsement)\b/i.test(v) && (!meta.insured || (v.length > meta.insured.v.length && v.toLowerCase().startsWith(meta.insured.v.toLowerCase())))) meta.insured = { v, ev: ev(L) };
       }
     }
     if (!meta.number) { const m = /policy\s*(?:no\.?|number|#)\s*:?\s*([A-Z0-9][A-Z0-9\- ]{4,20}[A-Z0-9])/i.exec(t); if (m && /\d/.test(m[1])) meta.number = { v: clean(m[1].split(/\s{2,}/)[0]), ev: ev(l) };
@@ -337,7 +374,7 @@ function readDoc(pages, role) {
     if (!meta.period) { const d = datesIn(t); if (d.length >= 2 && (/period|term|effective|from|\bto\b/i.test(t))) meta.period = { v: d[0] + ' to ' + d[1], from: d[0], to: d[1], ev: ev(l) }; }
     if (!meta.period) { const d = datesIn(t); if (d.length === 1 && !/retro/i.test(t)) { if (/^(policy )?(effective|inception|from)\b/i.test(t)) meta._a = [d[0], l]; else if (meta._a && /^(policy )?(expir|to\b)/i.test(t)) meta.period = { v: meta._a[0] + ' to ' + d[0], from: meta._a[0], to: d[0], ev: ev(l) }; } }
     if (!meta.retro && /retro(active)? date/i.test(t)) { const d = datesIn(t); if (d.length) meta.retro = { v: d[0], ev: ev(l) }; }
-    if (!meta.carrier) { const m = /((?:[A-Z][A-Za-z&.'-]*\s+){1,6}?(?:[A-Z][a-z]+\s+)*?(?:Insurance|Indemnity|Assurance|Casualty|Mutual|Surety|Underwriters)(?:\s+(?:&|and|of|[A-Z][A-Za-z&.'-]*))*?\s+(?:Company|Co\.|Corporation|Corp\.?|Inc\.?|Group|Exchange|LLC))(?![a-z])/.exec(t); if (m && !/other insurance/i.test(t)) meta.carrier = { v: clean(m[1]), ev: ev(l) }; }
+    if (!meta.carrier) { const m = !/agen(cy|t)\b|broker|producer/i.test(t) && /((?:[A-Z][A-Za-z&.'-]*\s+){1,6}?(?:[A-Z][a-z]+\s+)*?(?:Insurance|Indemnity|Assurance|Casualty|Mutual|Surety|Underwriters)(?:\s+(?:&|and|of|[A-Z][A-Za-z&.'-]*))*?\s+(?:Company|Co\.|Corporation|Corp\.?|Inc\.?|Group|Exchange|LLC))(?![a-z])/.exec(t); if (m && !/other insurance/i.test(t)) meta.carrier = { v: clean(m[1]), ev: ev(l) }; }
   }
 
   /* one entry per term; if the document states two figures, the tighter one counts and both are kept */
@@ -353,7 +390,7 @@ function readDoc(pages, role) {
     eff[k] = { ...pick, other };
   }
   const seen = new Set();
-  delete meta._a;
+  delete meta._a; delete meta._c;
   return { role, meta, terms: eff, forms, locs, titles, loose: loose.filter(x => { const k = x.p + x.t; if (seen.has(k)) return false; seen.add(k); return true; }),
     pages: pages.length, blank: pages.filter(p => p.lines.reduce((a, l) => a + l.t.length, 0) < 25).map(p => p.n) };
 }
@@ -362,12 +399,13 @@ function readDoc(pages, role) {
 const DN = { quote: 'quote', issued: 'issued policy', expiring: 'expiring policy' };
 function termName(x) {
   if (!x) return '';
+  if (/^E:/.test(x.loc)) { const T = x.loc.slice(2); return (T === T.toUpperCase() ? T[0] + T.slice(1).toLowerCase() : T) + ': ' + (x.type === 'ded' ? 'deductible' : CNAME[x.con] || x.label.toLowerCase()); }
   const s = SNAME[x.s] ? SNAME[x.s] : '', L = x.loc ? ` (${x.loc.replace(/L(\d+)/, 'location $1').replace(/B(\d+)/, ', building $1')})` : '';
   const c = CNAME[x.con] || (x.con === 'std' ? '' : x.con === 'premium' ? '' : x.label.toLowerCase());
   const bare = x.s === 'PROP' && /^(bldg|bpp|bi|tib|blanket)$/.test(x.con);
   const ty = { ded: /retention|\bSIR\b|self.insured/i.test(x.label) ? 'retention' : 'deductible', prem: 'premium', coins: 'coinsurance', val: 'valuation', limit: 'limit', expo: '' }[x.type];
   if (x.type === 'prem' && x.s === 'ALL') return 'Total premium';
-  let n = [c, new RegExp('\\b' + (ty || 'zzz') + '\\b').test(c) || /aggregate|occurrence|accident|disease|single limit/.test(c) ? '' : ty].filter(Boolean).join(' ');
+  let n = [c, new RegExp('\\b' + (ty || 'zzz') + '\\b').test(c) || /aggregate|occurrence|accident|disease|single limit|wrongful act/.test(c) ? '' : ty].filter(Boolean).join(' ');
   if (!n) n = ty || x.label;
   return (s && !bare ? s + ' ' + n : n[0].toUpperCase() + n.slice(1)) + L;
 }
@@ -386,12 +424,12 @@ function worse(type, now, was) {
 function find(doc, x) {
   if (!doc) return null;
   if (doc.terms[x.key]) return doc.terms[x.key];
-  const c = Object.values(doc.terms).filter(y => y.type === x.type && y.con === x.con && (!y.s || !x.s || y.s === x.s) && (!y.loc || !x.loc || y.loc === x.loc));
+  const c = Object.values(doc.terms).filter(y => y.type === x.type && y.con === x.con && (!y.s || !x.s || y.s === x.s) && (y.loc === x.loc || (!y.loc || !x.loc) && !(/^E:/.test(y.loc + x.loc) && !PERIL.has(x.con))));
   if (c.length === 1) return c[0];
   if (x.known || x.con === 'std') return null;
   const tk = new Set(x.con.split(' ')); let best = null, bs = 0;
   for (const y of Object.values(doc.terms)) {
-    if (y.type !== x.type || y.known || y.con === 'std' || (y.s && x.s && y.s !== x.s)) continue;
+    if (y.type !== x.type || /^E:/.test(y.loc + x.loc) || y.known || y.con === 'std' || (y.s && x.s && y.s !== x.s)) continue;
     const u = y.con.split(' '), inter = u.filter(w => tk.has(w)).length, sc = inter / (tk.size + u.length - inter);
     if (sc > bs) { bs = sc; best = y; }
   }
@@ -439,7 +477,7 @@ function compare(docs) {
     if (i && q && !same(i, q)) {
       const w = worse(ty, i, q);
       if (ty === 'prem') { row.st = 'confirm'; const df = i.num - q.num; push({ ...base, sev: 'confirm', title: `${n} is ${df > 0 ? 'higher' : 'lower'} than quoted by $${Math.abs(df).toLocaleString('en-US')}`, was: side('quote', q), now: side('issued', i), why: 'Taxes and fees can explain a small difference. Check what the client agreed to pay.', ask: 'Please explain the premium difference.' }); }
-      else if (w) { row.st = 'resolve'; push({ ...base, sev: 'resolve', title: ty === 'val' ? `${n} changed to actual cash value` : i.num === 'Not covered' ? `${n}: quoted, but not covered in the policy` : `${n} is ${ty === 'limit' ? 'lower' : 'higher'} than quoted`, was: side('quote', q), now: side('issued', i), why: ty === 'val' ? 'Actual cash value deducts depreciation, so the client could be paid much less after a loss.' : ty === 'limit' ? 'The policy pays less than the client was offered.' : ty === 'ded' ? 'The client would pay more of each loss than was quoted.' : 'A higher coinsurance requirement raises the risk of a penalty if the property is under-insured.', ask: `Please correct the ${low(n)} to ${side('quote', q).v} as quoted, or explain the change.` }); }
+      else if (w) { row.st = 'resolve'; push({ ...base, sev: 'resolve', title: ty === 'val' ? `${n} changed to actual cash value` : i.num === 'Not covered' ? `${n} was quoted, but the policy excludes it` : `${n} is ${ty === 'limit' ? 'lower' : 'higher'} than quoted`, was: side('quote', q), now: side('issued', i), why: ty === 'val' ? 'Actual cash value deducts depreciation, so the client could be paid much less after a loss.' : ty === 'limit' ? 'The policy pays less than the client was offered.' : ty === 'ded' ? 'The client would pay more of each loss than was quoted.' : 'A higher coinsurance requirement raises the risk of a penalty if the property is under-insured.', ask: `Please correct the ${low(n)} to ${side('quote', q).v} as quoted, or explain the change.` }); }
       else { row.st = 'confirm'; push({ ...base, sev: 'confirm', title: `${n} is different from the quote`, was: side('quote', q), now: side('issued', i), why: w === false ? 'The issued figure looks better for the client, but it is not what was quoted, so the carrier may correct it later.' : 'The two documents do not say the same thing.', ask: `Please confirm the ${low(n)} shown on the policy is intended.` }); }
       continue;
     }
@@ -492,6 +530,9 @@ function compare(docs) {
     if (F.some(f => f.cat === 'Wording' && f.key === t.t)) continue;
     push({ cat: 'Wording', key: t.t, sev: 'confirm', title: `Restriction with no form number: ${t.t}`, was: { doc: Q ? 'quote' : 'expiring', v: 'Not mentioned' }, now: { doc: 'issued', v: t.t, ev: t.ev }, why: 'The title says it takes cover away, and no other document mentions it. Read the page.', ask: `Please confirm why “${t.t}” was added, and remove it if it was not agreed.` });
   }
+
+  /* if a whole item is missing, its valuation and coinsurance are not separate points */
+  for (let k = F.length - 1; k >= 0; k--) { const f = F[k]; if (!/Valuation|Coinsurance/.test(f.cat) || f.now.v !== 'Not found') continue; const [a, , c, d] = f.key.split('|'); if (F.some(g => g.key === [a, 'limit', c, d].join('|') && g.now.v === 'Not found')) F.splice(k, 1); }
 
   /* the same change on several items becomes one finding; part premiums fold into the total */
   if (F.some(f => f.cat === 'Premium' && /^ALL/.test(f.key))) for (let k = F.length - 1; k >= 0; k--) if (F[k].cat === 'Premium' && !/^ALL/.test(F[k].key)) F.splice(k, 1);

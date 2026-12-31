@@ -38,16 +38,20 @@ export function compose(tab, { res, act, by, at, docs }) {
     + Object.entries(docs).map(([k, x]) => `- ${DOC[k]}: ${x.name} (${plural(x.pages, 'page')})`).join('\n')
     + `\n\nFindings: ${F.length}, reviewed: ${F.filter(st).length}\nTerms and forms that matched: ${res.counts.same}\n\n`
     + F.map((f, i) => `${i + 1}. [${SEV[f.sev]}] ${f.title}\n   ${f.was ? `${DOC[f.was.doc]}: ${f.was.v}${pg(f.was)}\n   ` : ''}${DOC[f.now.doc]}: ${f.now.v}${pg(f.now)}\n   Decision: ${st(f) ? DEC[st(f)] : 'not reviewed'}${note(act, f)}`).join('\n\n')
-    + `\n\nNot covered by this check: wording inside endorsements${res.blank.length ? ', pages without readable text' : ''}${res.loose.length ? `, ${plural(res.loose.length, 'dollar amount')} not matched to a term` : ''}.`;
+    + `\n\nNot covered by this check: ${res.wordingRead?.length ? 'wording of forms that only one document contains' : 'wording inside forms and endorsements'}${res.blank.length ? ', pages without readable text' : ''}${res.loose.length ? `, ${plural(res.loose.length, 'dollar amount')} not matched to a term` : ''}.`;
 }
 
 export function leftToRead(res, docs) {
   const L = [];
-  res.blank.forEach(b => L.push(`${DOC[b.doc]}, page${b.pages.length > 1 ? 's' : ''} ${b.pages.join(', ')}: no text could be read. It may be a scan or a picture.`));
+  res.blank.forEach(b => L.push(`${DOC[b.doc]}, page${b.pages.length > 1 ? 's' : ''} ${b.pages.join(', ')}: no text could be read, so look at ${b.pages.length > 1 ? 'them' : 'it'} yourself.`));
+  (res.scanned || []).forEach(b => L.push(`${DOC[b.doc]}, page${b.pages.length > 1 ? 's' : ''} ${b.pages.length > 6 ? `${b.pages[0]} to ${b.pages[b.pages.length - 1]}` : b.pages.join(', ')}: read from a scan. A blurred digit can be misread, so check the figures that matter against the page.`));
   if (docs.quote && !res.hasForms.quote) L.push('The quote does not list form numbers, so forms were only checked against last year\u2019s policy.');
   if (!docs.quote) L.push('No quote was added, so nothing here has been checked against what was agreed.');
   if (!docs.expiring) L.push('Last year\u2019s policy was not added, so changes since then are not shown.');
-  res.loose.slice(0, 25).forEach(x => L.push(`Issued policy, page ${x.p}: \u201c${x.t}\u201d has a dollar amount that was not matched to a term.`));
-  L.push('Wording inside endorsements. A form can change cover without changing a number, so read any new or changed form.');
+  res.loose.slice(0, 25).forEach(x => L.push(`Issued policy, page ${x.p}: \u201c${x.t}\u201d ${x.unread ? 'has an amount that could not be read.' : 'has a dollar amount that was not matched to a term.'}`));
+  const left = res.wordingLeft || [];
+  if (left.length) L.push(`${left.length === 1 ? 'The wording of ' + left[0].form : `The wording of ${left.length} forms (${left.slice(0, 8).map(x => x.form).join(', ')}${left.length > 8 ? ' and others' : ''})`} could not be compared, because only the issued policy contains the text.`);
+  if (!res.wordingRead?.length) L.push('Wording. The other documents contain no policy wording to compare with, so read any new or changed form yourself.');
+  else L.push('Meaning. Keystone shows which words changed, not what the change does to a claim. Read the whole clause before you decide.');
   return L;
 }

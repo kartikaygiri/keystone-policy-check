@@ -69,7 +69,8 @@ const hoaAsPolicy = () => copy(S.HOA.quote);
 test('the homeowners sample gives exactly the expected findings', async () => {
   const r = await check(S.HOA), t = titles(r);
   for (const re of [/medical expense limit was quoted, but the policy excludes it/, /employee theft limit is lower/, /Building limit \(location 2, building 1\) was quoted but not found/, /wind and hail deductible is higher/, /New exclusion or limitation: CG 21 35/, /New exclusion or limitation: PC 45 10/, /Total premium changed/]) assert.match(t, re);
-  assert.equal(r.findings.length, 7);
+  assert.match(t, /\u201cas soon as practicable\u201d became \u201cimmediately\u201d/);
+  assert.equal(r.findings.length, 8);
 });
 
 test('a small limit in an endorsement does not replace the main limit', async () => {

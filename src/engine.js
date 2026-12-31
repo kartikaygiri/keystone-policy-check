@@ -1,13 +1,15 @@
+import { collect, diffWording, near } from './wording.js';
+
 /* Keystone engine. Plain functions, no network, no AI.
    readPage(items,w,h,n) turns pdf.js text items into lines with positions.
    readDoc(pages) pulls out terms, forms and policy details, each with its page and line.
    compare({quote,issued,expiring}) returns findings and a full comparison table. */
 
 /* ---------- 1. Text to lines ---------- */
-function readPage(items, w, h, n) {
+function readPage(items, w, h, n, ocr) {
   const its = items.filter(i => i.str && i.str.trim()).map(i => {
     const size = Math.hypot(i.transform[2], i.transform[3]) || i.height || 10;
-    return { t: i.str, x: i.transform[4], y: i.transform[5], w: i.width, s: size };
+    return { t: i.str, x: i.transform[4], y: i.transform[5], w: i.width, s: size, ry: i.realY, c: i.conf };
   }).sort((a, b) => b.y - a.y || a.x - b.x);
   const rows = [];
   for (const it of its) {
@@ -19,16 +21,16 @@ function readPage(items, w, h, n) {
     const segs = [];
     for (const it of r.items) {
       const last = segs[segs.length - 1], gap = last ? it.x - (last.x + last.w) : 0;
-      if (last && gap < 1.4 * r.s) {
-        last.t += (gap > 0.18 * r.s && !/\s$/.test(last.t) && !/^\s/.test(it.t) ? ' ' : '') + it.t;
-        last.w = it.x + it.w - last.x;
-      } else segs.push({ t: it.t, x: it.x, w: it.w });
+      if (last && gap < (ocr ? 1.1 : 1.4) * r.s) {
+        last.t += ((ocr || gap > 0.18 * r.s) && !/\s$/.test(last.t) && !/^\s/.test(it.t) ? ' ' : '') + it.t;
+        last.w = it.x + it.w - last.x; last.c = Math.min(last.c ?? 100, it.c ?? 100);
+      } else segs.push({ t: it.t, x: it.x, w: it.w, c: it.c });
     }
-    segs.forEach(s => { s.t = s.t.replace(/\s+/g, ' ').trim(); });
+    segs.forEach(s => { s.t = s.t.replace(/\s+/g, ' ').trim(); if (ocr) s.t = s.t.replace(/(\$\s?\d{1,3}) (,?)(?=\d{3}(?!\d))/g, '$1,').replace(/(\$\s?\d{1,3}(?:,\d{3})*) ,(?=\d{3})/g, '$1,'); });
     const x0 = segs[0].x, e = segs[segs.length - 1];
-    return { p: n, y: r.y, s: r.s, x: x0, w: e.x + e.w - x0, segs, t: segs.map(s => s.t).join('  ') };
+    return { p: n, y: r.y, s: r.s, x: x0, w: e.x + e.w - x0, segs, t: segs.map(s => s.t).join('  '), ...(ocr ? { ocr: true, ry: r.items[0].ry, low: r.items.filter(i => (i.c ?? 100) < 80).map(i => i.t), poor: r.items.filter(i => (i.c ?? 100) < 60).length > r.items.length * 0.2 } : {}) };
   });
-  return { n, w, h, lines, twoCol: isTwoCol(lines, w) };
+  return { n, w, h, lines, twoCol: isTwoCol(lines, w), ocr: !!ocr };
 }
 function isTwoCol(lines, w) {
   const long = lines.filter(l => l.segs.length === 2 && l.segs[1].x > w * 0.45 && l.segs[1].x < w * 0.6
@@ -40,7 +42,7 @@ function flow(page) {
   if (!page.twoCol) return page.lines;
   const mid = page.w * 0.45, L = [], R = [];
   for (const l of page.lines) for (const s of l.segs)
-    (s.x < mid ? L : R).push({ p: l.p, y: l.y, s: l.s, x: s.x, w: s.w, t: s.t, segs: [s] });
+    (s.x < mid ? L : R).push({ p: l.p, ocr: l.ocr, low: l.low, poor: l.poor, ry: l.ry, y: l.y, s: l.s, x: s.x, w: s.w, t: s.t, segs: [s] });
   return L.concat(R);
 }
 
@@ -66,7 +68,7 @@ const CONCEPTS = [
   ['genagg', /\bgen(eral|['\u2019]?l)?\.?\s*agg|other than products.{0,30}agg/i, 'general aggregate', ''],
   ['prodagg', /products?.{0,6}(completed|comp).{0,12}(op|operations)?/i, 'products and completed operations aggregate', 'GL'],
   ['pai', /\bpers(onal)?\.?\s*(and|&|\/)?\s*adv/i, 'personal and advertising injury', 'GL'],
-  ['dpr', /damage to (rented )?premises|premises rented|fire (damage )?legal|damage to rented/i, 'damage to premises rented to you', 'GL'],
+  ['dpr', /damage to (rented )?premises|premises rented|fire (damage )?legal|damage to rented|^rented to you/i, 'damage to premises rented to you', 'GL'],
   ['med', /med(ical)?\.?\s*(exp|pay)/i, 'medical expense', ''],
   ['wind', /wind|hail|named storm|hurricane/i, 'wind and hail', 'PROP'],
   ['water', /water damage/i, 'water damage', 'PROP'],
@@ -77,6 +79,8 @@ const CONCEPTS = [
   ['eb', /equipment breakdown|boiler/i, 'equipment breakdown', 'PROP'],
   ['bi', /business income|loss of income|extra expense/i, 'business income', 'PROP'],
   ['tib', /tenant'?s? improvement|improvements (and|&) betterments/i, 'tenant improvements', 'PROP'],
+  ['newb', /newly (acquired|constructed).*(build|construct)/i, 'newly acquired buildings', 'PROP'],
+  ['newp', /(newly acquired|personal property at newly)/i, 'newly acquired property', 'PROP'],
   ['bpp', /business personal property|\bBPP\b|^contents|personal property of (the )?insured/i, 'business personal property', 'PROP'],
   ['bldg', /^buildings?\b(?! glass)|building (limit|coverage)/i, 'building', 'PROP'],
   ['mold', /mou?ld|fung/i, 'mold and fungi', ''],
@@ -123,13 +127,13 @@ const FORMS = {
   'CP 04 05': ['g', 'Ordinance or law coverage'], 'IL 00 17': ['', 'Common policy conditions']
 };
 function formKind(code, title) {
-  if (/exclu|limitation|limited coverage|restrict|reduc|absolute|sublimit|sub-limit|protective safeguard|warranty/i.test(title || '')) return 'x';
+  if (/exclu|limitation|limited coverage|restrict|reduc|absolute|\bexcl\b|actual cash value|sublimit|sub-limit|protective safeguard|warranty/i.test(title || '')) return 'x';
   if (/additional insured|waiver of|primary (and|&) non|per (project|location)|designated (construction )?(project|location)|extension|enhance|broad|coverage endorsement|ordinance or law/i.test(title || '')) return 'g';
   return (FORMS[code] || [''])[0];
 }
 
 /* ---------- 3. Values ---------- */
-const VAL = /(\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:million|mil|MM|M|K|thousand)\b)?)|(\b\d{1,3}(?:\.\d+)?\s?%)|(\b\d{1,3}(?:,\d{3})+\b)|(\b(?:replacement cost|actual cash value|agreed value|agreed amount|RCV|ACV)\b|\bRC(?=\*))|(\b(?:included|excluded|not covered|not included|declined)\b)/ig;
+const VAL = /(\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:million|mil|MM|M|K|thousand)\b)?)|(\b\d{1,3}(?:\.\d+)?\s?%)|(\b\d{1,3}(?:,\d{3})+\b)|(\b(?:replacement cost|actual cash value|agreed value|agreed amount|RCV|ACV)\b|\bRC(?=\*))|(\b(?:included|excluded|not covered|no coverage|not included|declined)\b)/ig;
 function valuesIn(t) {
   const out = []; let m; VAL.lastIndex = 0;
   while ((m = VAL.exec(t))) {
@@ -167,7 +171,7 @@ function conceptOf(label) {
   return '';
 }
 const STOP = /\b(limits?|of|insurance|the|any|one|coverage|sub-?limit|amount|total|for|to|and|or|a|per|applicable|deductible|retention|premium|estimated|annual|property|policy|liability|general|commercial|your|you|each|advance)\b/gi;
-const slug = l => l.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z ]/g, ' ').replace(STOP, ' ').replace(/\s+/g, ' ').trim();
+const slug = l => l.toLowerCase().replace(/\(((?:on|off)[ -]premises)\)/g, ' $1 ').replace(/\(.*?\)/g, ' ').replace(/[^a-z ]/g, ' ').replace(STOP, ' ').replace(/\s+/g, ' ').trim();
 
 /* ---------- 4. Read one document ---------- */
 const DATE = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})|((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s+(\d{1,2}),?\s+(\d{4})/ig;
@@ -180,22 +184,38 @@ function datesIn(t) {
   }
   return out;
 }
-const ev = (l, s) => ({ p: l.p, t: l.t, x: l.x, y: l.y, w: l.w, h: l.s, ...(s || {}) });
+const ev = (l, s) => ({ p: l.p, t: l.t, x: l.x, y: l.ry ?? l.y, w: l.w, h: l.s, ...(l.ocr ? { ocr: true } : {}), ...(s || {}) });
+/* A scanned figure is doubtful if the reader was unsure, or if a long number has no commas. */
+const doubtful = (l, v) => !!l.ocr && ((v.c ?? 100) < 70 || (v.k === 'money' && v.num >= 10000 && !/[,KkMm]/.test(v.raw)));
 const FORM = /\b([A-Z]{2,3})[ -]?(\d{2}|[A-Z][A-Z0-9])[ -]?(\d{2})[ -]{1,3}\(?(0[1-9]|1[0-2])[ \/-]?(\d{2})\)?(?!\d)/g;
 const WCF = /\bWC (\d{2}) (\d{2}) (\d{2})(?: ?([A-Z])\b)?/g;
-const FHEAD = /(forms?|endorsements?).{0,40}(schedule|list|attached|applicable|made (a )?part|included)|schedule of (forms|endorsements)|forms (and|&) endorsements|policy forms/i;
-const OWNF = /^([A-Z]{2,5}[- ]?\d{2,6}(?:[- ]\d{2,4})?[A-Z]?)\s*(?:\(?((?:0[1-9]|1[0-2])[\/ -]\d{2,4})\)?)?\s+([A-Za-z].{4,})$/;
+const FHEAD = /(forms?|endorsements?).{0,40}(schedule|list|attached|applicable|made (a )?part|included)|schedule of (forms|endorsements)|forms (and|&) endorsements|policy forms|^forms\b.{0,8}\bendorsements\b/i;
+/* An insurer's own form number at the start of a line in the forms list: "CMP-4705.2 Loss of Income", "L100 (05/24) Assault",
+   "PI-GLD-VS 1298 Deluxe", "E3422-ED3 Condominium". Returns code, edition and title. */
+function ownForm(t) {
+  const w = t.replace(/\s+/g, ' ').trim().split(' '); let n = 0, code = '', ed = '';
+  if (/^[A-Z]{1,6}(-[A-Z]{1,6})+$/.test(w[0]) && /^(0[1-9]|1[0-2])\d\d$/.test(w[1] || '')) { code = w[0]; n = 1; }
+  else if (/^[A-Z]{1,6}(-[A-Z]{1,6})*$/.test(w[0]) && /^\d{2,6}[A-Z]?$/.test(w[1] || '')) { code = w[0] + ' ' + w[1]; n = 2; }
+  else if (/^(?=.*\d)[A-Z0-9][A-Z0-9.-]{2,15}$/.test(w[0]) && !/^\d+$|^\d{5}-\d{4}$|[.-]$|^\d{1,2}-\d{1,2}-\d{2,4}$|^\d{3}-\d{3,4}(-\d{4})?$/.test(w[0])) { code = w[0]; n = 1; }
+  else return null;
+  let m = /^(.+?)(?:\.(\d{1,2})|-?ED(\d{1,2}))$/.exec(code); if (m && /\d/.test(m[1])) { code = m[1]; ed = m[2] ? '.' + m[2] : 'ED' + m[3]; }
+  const q = (w[n] || '') + ' ' + (w[n + 1] || '');
+  if (/^\(?(0[1-9]|1[0-2])[\/-]?(\d{2}|\d{4})\)?$/.test(w[n] || '')) { ed = w[n].replace(/[()]/g, '').replace(/[\/-]/, ' ').replace(/^(\d\d)(\d\d)$/, '$1 $2'); n++; }
+  else if (/^\(?(0[1-9]|1[0-2]) \d{2}\)?$/.test(q)) { ed = q.replace(/[()]/g, ''); n += 2; }
+  const title = clean(w.slice(n).join(' '));
+  return /^[A-Za-z].{4,}$/.test(title) && !/\$|\b[A-Z]{2} \d{5}\b|^(bldg|prems?)\b/i.test(title) ? [code.replace(/-/g, ' '), ed, title] : null;
+}
 
 /* What a page is: 'dec' (declarations, quotes, schedules), 'endt' (first page of an endorsement) or 'form' (policy wording). */
 function kindOf(pg, prev, role) {
   const T = pg.lines.map(l => l.t), all = T.join(' '), heading = t => words(t) <= 9 && !PROSE.test(t) && !/[,;]$|\b(in|the|these|this) (the )?declarations/i.test(t) && /\bdeclarations\b|quotation|\bquote\b|proposal|\bbinder\b|schedule of|listing of forms/i.test(t);
-  if (/this endorsement (changes the policy|modifies insurance)/i.test(all)) return 'endt';
+  if (/this endorsement (changes the policy|modifies)/i.test(all)) return 'endt';
   const m = /\bpage:?\s*(\d+)\s*of\s*(\d+)/i.exec(T.slice(-4).join(' ') + ' ' + T.slice(0, 2).join(' '));
-  if (!pg.twoCol && T.slice(0, 14).some(heading)) return 'dec';
+  if (!pg.twoCol && pg.lines.slice(0, 14).some(l => heading(l.t) || l.segs.some(s => /(^| )DECLARATIONS( \(CONTINUED\))?$/.test(s.t) && !PROSE.test(s.t)))) return 'dec';
   if (m && +m[1] > 1 && prev && prev !== 'dec') return 'form';
   if (/copyrighted material|insurance services office|\u00a9|iso properties/i.test(all) || pg.twoCol) return 'form';
   if (role === 'quote') return 'dec';
-  return T.filter(t => PROSE.test(t)).length >= 5 && words(all) > 260 ? 'form' : 'dec';
+  return T.filter(t => PROSE.test(t)).length >= 5 && (words(all) > 260 || T.filter(t => words(t) >= 8).length > T.length * 0.55) ? 'form' : 'dec';
 }
 function endtTitle(pg) {
   const T = pg.lines.map(l => l.t), a = T.findIndex(t => /this endorsement changes the policy/i.test(t)), b = T.findIndex(t => /this endorsement modifies/i.test(t));
@@ -205,6 +225,7 @@ function endtTitle(pg) {
 
 function readDoc(pages, role) {
   const terms = [], forms = {}, meta = {}, loose = [], locs = [], titles = [];
+  const kinds = []; let dedPart = false, table = false;
   let sec = '', ctx = '', loc = '', inForms = false, head = null, kind = '', scope = '', schedOn = false, dedY = -1;
   const add = (type, sect, con, label, v, l, how) => {
     if (!type) return;
@@ -217,16 +238,18 @@ function readDoc(pages, role) {
     let lo = s === 'PROP' && type !== 'prem' ? loc : '';
     /* a limit in an endorsement's own schedule belongs to that endorsement, not to the policy */
     if (scope && how !== 'sentence' && !(PERIL.has(con) && conceptOf(scope) === con)) { if (type === 'prem') return; lo = 'E:' + scope; }
-    terms.push({ key: [s, type, nm, lo].join('|'), s, type, con: nm, known: !!con, loc: lo, label: clean(label), raw: v.raw, num: v.num, k: v.k, how: how || 'row', ev: ev(l) });
+    terms.push({ key: [s, type, nm, lo].join('|'), s, type, con: nm, known: !!con, loc: lo, label: clean(label), raw: v.raw, num: v.num, k: v.k, how: how || 'row', ev: { ...ev(l), ...(doubtful(l, v) ? { unsure: true } : {}) } });
   };
 
   for (const pg of pages) {
     head = null; dedY = -1;
-    kind = kindOf(pg, kind, role); scope = kind === 'endt' ? endtTitle(pg) || 'Endorsement' : ''; schedOn = true;
+    kind = kindOf(pg, kind, role); kinds.push(kind); if (kind !== 'dec') { inForms = false; dedPart = false; } scope = kind === 'endt' ? endtTitle(pg) || 'Endorsement' : ''; schedOn = true;
+    /* a list of forms is recognised by its rows too, in case the heading is unreadable */
+    if (kind === 'dec' && !inForms && pg.lines.filter(l => l.segs.length > 1 && !/\$/.test(l.t) && ownForm(clean(l.t))).length >= 5) inForms = true;
     const fl = flow(pg), decl = kind === 'dec' && (pg.n <= 4 || /declarations|named insured/i.test(pg.lines.slice(0, 14).map(l => l.t).join(' ')));
     for (let i = 0; i < fl.length; i++) {
       const l = fl[i], t = l.t;
-      if (/^page \d+( of \d+)?$/i.test(t)) continue;
+      if (/^page \d+( of \d+)?$/i.test(t) || /copyright(ed)?\b.*\b(material|company|office)|^includes copyright/i.test(t)) continue;
       if (decl) readMeta(l, fl[i + 1], fl, i);
 
       /* forms */
@@ -234,12 +257,15 @@ function readDoc(pages, role) {
       FORM.lastIndex = 0;
       while ((m = FORM.exec(T))) {
         if (/^(NO|ST|PO|OF|TO|LOC|TEL|FAX)$/.test(m[1])) continue;
+        if (l.ocr && /^[O\d]{2}$/.test(m[2])) m[2] = m[2].replace(/O/g, '0');
         hit = true; putForm(m[1].length === 4 ? `${m[1].slice(0, 2)} ${m[1].slice(2)} ${m[3]}` : `${m[1]} ${m[2]} ${m[3]}`, `${m[4]} ${m[5]}`, clean(t.slice(m.index + m[0].length)), l);
       }
       WCF.lastIndex = 0;
       if (!hit) while ((m = WCF.exec(T))) { hit = true; putForm(`WC ${m[1]} ${m[2]} ${m[3]}`, m[4] || '', clean(t.slice(m.index + m[0].length)), l); }
       if (FHEAD.test(t) && words(t) < 12 && !valuesIn(t).length) { inForms = true; ctx = t; continue; }
-      if (inForms && !hit && (m = OWNF.exec(clean(t).replace(/\s{2,}/g, ' '))) && /\d/.test(m[1])) { hit = true; putForm(m[1].replace(/-/g, ' '), (m[2] || '').replace(/[\/-]/g, ' '), clean(m[3]), l); }
+      if (inForms && !hit && (m = ownForm(clean(t)))) { hit = true; putForm(m[0], m[1], m[2], l); }
+      /* forms list in three columns: Form, Edition, Description */
+      if (inForms && !hit && l.segs.length === 3 && /^\(?(0[1-9]|1[0-2])[\/ -]?\d{2}\)?$/.test(l.segs[1].t) && /^[A-Z][A-Za-z0-9 -]{2,24}$/.test(l.segs[0].t) && /[a-z]{3}/i.test(l.segs[2].t)) { hit = true; putForm(l.segs[0].t.replace(/-/g, ' '), l.segs[1].t.replace(/[()]/g, '').replace(/^(\d\d)[\/ -]?(\d\d)$/, '$1 $2'), clean(l.segs[2].t), l); }
       if (hit && !/\$/.test(t)) continue;
 
       if (!hit && l.y > pg.h * 0.62 && kind !== 'form' && /\b(exclusion|limitation|warranty)\b/i.test(t) && (t.match(/[A-Z]/g) || []).length > 0.6 * (t.match(/[A-Za-z]/g) || []).length && !/ (or|and|of|under|the)$/i.test(t) && words(t) >= 2 && words(t) <= 12 && !PROSE.test(t) && !/[.;,]$|^[\da-z][.)]/i.test(t) && !valuesIn(t).length && l.segs.length === 1) titles.push({ t: clean(t), ev: ev(l) });
@@ -250,11 +276,20 @@ function readDoc(pages, role) {
         if (/\b[A-Z]{2}\s+\d{5}\b/.test(t)) locs.push({ id: loc, t: clean(t.replace(/^.*?(\d{1,2})\s*(?:b(?:ui)?ld(?:in)?g\s*#?\s*\d+)?[\s:,\-]+/i, '')), ev: ev(l) });
       }
 
+      if (/^location (number|no\.?)$/i.test(l.segs[0].t)) table = true;
+      else if (table && (m = l.segs.findIndex(s => /^0*\d{1,3}$/.test(s.t))) >= 0 && m < 2 && l.segs[m + 1] && /[A-Z]{2}/i.test(l.segs[m + 1].t) && !valuesIn(t).length) { const nx = fl[i + 1], zip = nx && /\b[A-Z]{2}\s+\d{5}/.exec(nx.t) ? ', ' + nx.t : ''; locs.push({ id: 'L' + parseInt(l.segs[m].t, 10), t: l.segs.slice(m + 1).map(s => s.t).join(' ') + zip, ev: ev(l) }); continue; }
+      else if (table && valuesIn(t).some(v => v.dollar)) table = false;
+
       if (kind === 'form') { if (l.segs.length > 1 && !PROSE.test(t) && words(t) < 9 && /[a-z]{3}/i.test(t) && valuesIn(t).some(v => v.dollar)) loose.push(ev(l)); if (words(t) <= 9 && !PROSE.test(t) && !valuesIn(t).length) ctx = t; continue; }
       if (kind === 'endt') { if (/^information required to complete|^(A|1)\.\s/i.test(t)) schedOn = false; if (!schedOn) continue; }
-      const vals = l.segs.map(s => valuesIn(s.t));
+      if (/\bdeductibles?\b/i.test(t) && words(t) <= 6 && !valuesIn(t).length && !PROSE.test(t) && l.segs.length === 1) dedPart = true;
+      else if (dedPart && !valuesIn(t).length && /^section\b|limits? of|^coverages?$|extensions|^(general|commercial|business) /i.test(t)) dedPart = false;
+      const vals = l.segs.map(s => valuesIn(s.t).map(v => ({ ...v, c: s.c })));
       /* some carriers print the $ sign in a column of its own */
       vals.forEach((a, k) => { const pv = l.segs[k - 1]; if (pv && /\$$/.test(pv.t)) { const small = /^\d{1,3}(\.\d\d)?$/.exec(l.segs[k].t); if (!a.length && small) a.push({ raw: small[0], k: 'money', num: parseFloat(small[0]), a: 0, b: small[0].length, dollar: true }); else if (a.length && a[0].k === 'money' && a[0].a < 2) a[0].dollar = true; } });
+      if (l.ocr && !vals.flat().length && l.segs.length > 1 && l.segs.slice(1).some(s => /^\$/.test(s.t) && s.t.length > 1)) loose.push({ ...ev(l), unread: true });
+      /* column headings such as "Agreed Value  Replacement Cost  Inflation Guard" are not values */
+      if (vals.flat().length && vals.flat().every(v => v.k === 'basis') && (/inflation|expiration|guard|incl\./i.test(t) || vals.flat().length > 1)) continue;
       const nv = vals.reduce((a, b) => a + b.length, 0);
       const strong = vals.flat().some(v => v.k !== 'word');
 
@@ -286,7 +321,7 @@ function readDoc(pages, role) {
       toks.forEach((k, ki) => {
         if (!k.v) return;
         let label = '';
-        if (before) { for (let j = ki - 1; j >= 0; j--) { const c = clean((toks[j].t || '').replace(/^[^(]*\)/, '').replace(/\([^)]*$/, '')); if (/[a-z]{2}/i.test(c) && !(j && toks[j - 1].v && /^(deductible|retention|co-?insurance)\b/i.test(c))) { label = c; break; } } }
+        if (before) { for (let j = ki - 1; j >= 0; j--) { const c = clean((toks[j].t || '').replace(/^[^(]*\)/, '').replace(/\([^)]*$/, '')); if (/[a-z]{2}/i.test(c) && !/#\s?\d|^(special|basic|broad)$/i.test(c) && !(j && toks[j - 1].v && /^(deductible|retention|co-?insurance)\b/i.test(c))) { label = c; break; } } }
         else { const nx = toks[ki + 1]; if (nx && nx.t) label = nx.t; }
         const nxt = toks[ki + 1] && toks[ki + 1].t || '', tail = /^(deductible|retention|ded\b|co-?insurance)/i.exec(nxt);
         if (tail) label = (before ? label.replace(/\(.*$/, '') : '') + ' ' + tail[1];
@@ -298,18 +333,22 @@ function readDoc(pages, role) {
         }
         if (/expiring|prior|current/i.test(h) && !/limit|deduct/i.test(h)) { used++; return; }
         const word = k.v.k === 'word', basis = k.v.k === 'basis';
+        label = label.replace(/^coverage [A-Z0-9]\b\s*[-\u2013:]?\s*/i, ''); if (l.ocr) label = label.replace(/^o[hfn]{1,2} premises$/i, m => /^on/i.test(m) ? m : 'Off premises');
         if (!label && words(ctx) <= 8) label = ctx;
-        if (word && !k.own && !/^(included|excluded|not covered)$/i.test(clean(l.segs[l.segs.length - 1].t))) return;
+        if (/^total$/i.test(label) && pg.lines.some(q => q.segs.some(z => /^premiums?$/i.test(z.t)))) label = 'Total premium';
+        if (/^minimum$/i.test(label)) return;
+        if (/^(on|off)[ -]premises$/i.test(label) && ctx && !/premises/i.test(ctx)) label = ctx + ', ' + label.toLowerCase();
+        if (word && !k.own && !/^(included|excluded|not covered|no coverage)$/i.test(clean(l.segs[l.segs.length - 1].t))) return;
         if (basis && !h && !/valuation|basis|settlement/i.test(label) && !k.own) return;
-        if (!label || words(label) > 11) return;
+        if (!label || words(label) > 11 || (basis && /\b(value|amount|date)$/i.test(label))) return;
         if (/^(limits?|limit of insurance|amount|sublimit|deductible|per occurrence|aggregate)$/i.test(label) && ctx && conceptOf(ctx)) label = ctx + ' ' + label;
-        const ls = /exclu/i.test(label) ? '' : sectionOf(label); let type = typeOf(label, h, k.v, ctx);
+        const ls = /exclu/i.test(label) ? '' : sectionOf(label); let type = typeOf(label, h, k.v, ctx); if (dedPart && type === 'limit' && !/limit/i.test(h)) type = 'ded';
         /* a list of deductibles: the word is only on the first line */
         if (type === 'ded' && !h) dedY = l.y; else if (type === 'limit' && dedY > 0 && dedY - l.y < 22 && dedY > l.y && /^per (occurrence|claim|loss)/i.test(nxt)) { type = 'ded'; label += ' deductible'; dedY = l.y; }
         if (k.v.k === 'money' && !k.v.dollar && !conceptOf(label) && !ls) return;
         let con = conceptOf(label);
-        if (type === 'prem') { const rest = slug(label).replace(/\b(quoted?|due|package|provisional|part|auto|automobile|business|umbrella|excess|workers|compensation|cyber|crime|inland|marine|professional|employment|practices)\b/g, '').trim(); con = /terroris|tria/i.test(label) ? 'tria' : /tax|fee|surcharge/i.test(label) ? '' : rest ? '' : 'premium'; }
-        const sect = type === 'prem' ? (/total|estimated annual|policy premium|provisional/i.test(label) && !ls && con === 'premium' ? 'ALL' : ls || sec) : (ls || sec);
+        if (type === 'prem') { const rest = slug(label).replace(/\b(quoted?|due|package|provisional|part|auto|automobile|business|umbrella|excess|workers|compensation|cyber|crime|inland|marine|professional|employment|practices|this|coverage)\b/g, '').trim(); con = /terroris|tria/i.test(label) ? 'tria' : /tax|fee|surcharge/i.test(label) ? '' : rest ? '' : 'premium'; }
+        const sect = type === 'prem' ? (/total|estimated annual|policy premium|provisional/i.test(label) && !/this coverage part/i.test(label) && !ls && con === 'premium' ? 'ALL' : ls || sec) : (ls || sec);
         used++;
         if (type === 'ded' && (/^(occ|agg)$/.test(con) || (!con && !slug(label)))) con = 'std';
         if (type === 'val' && !con && !before) return;
@@ -359,9 +398,12 @@ function readDoc(pages, role) {
     if (/named insured/i.test(t) && !PROSE.test(t) && words(t) < 18) {
       const RE = /(?:first )?named insured(?:\s*(?:and|&|\/)\s*(?:mailing )?address)?\s*:?/i, si = l.segs.findIndex(s => RE.test(s.t)), sg = l.segs[si], m = sg && RE.exec(sg.t);
       if (m) {
+        /* a name starts with a capital letter and is not a reference number */
+        const name = t => /^(?!page\b)[A-Z0-9"]/.test(t) && /[A-Za-z]{3}/.test(t) && !/^[A-Z]{1,2}-?\d|^[\d\s-]+$|\b\d{3,}-[A-Z]/.test(t);
         let v = clean(sg.t.slice(m.index + m[0].length)), L = l; const n2 = l.segs[si + 1];
-        if (!v && n2 && !/number|policy|reference|producer|agen(t|cy)|broker|insurer|carrier|address|period|date/i.test(n2.t)) v = clean(n2.t);
-        if (!v && nx) { v = clean(nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].t); L = nx;
+        if (!v && n2 && !/number|policy|reference|producer|agen(t|cy)|broker|insurer|carrier|address|period|date/i.test(n2.t) && name(n2.t)) v = clean(n2.t);
+        if (l.ocr && !v) { for (let k = at + 1; k <= at + 5 && fl[k] && !v; k++) { const c = fl[k].segs.find(z => Math.abs(z.x - sg.x) < 25 && name(clean(z.t)) && !/^(policy|the|\d+ )/i.test(z.t)); if (c) { v = clean(c.t); L = fl[k]; const c2 = fl[k + 1]?.segs.find(z => Math.abs(z.x - c.x) < 6); if (c2 && /^[A-Z][A-Za-z &.,']+$/.test(c2.t)) v += ' ' + clean(c2.t); } } }
+        else if (!v && nx) { v = clean(nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].t); L = nx;
           /* a long name can run onto the next lines; stop at the street address */
           const x = nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0].x;
           for (let k = at + 2; k < at + 4 && fl[k]; k++) { const c = fl[k].segs.find(s => Math.abs(s.x - x) < 4); if (!c || /^(\d|p\.?\s?o\.? box|c\/o|and as per|dba|attn)/i.test(c.t) || /\b[A-Z]{2}\s+\d{5}/.test(c.t) || /:/.test(c.t)) break; v += ' ' + clean(c.t); } }
@@ -372,6 +414,8 @@ function readDoc(pages, role) {
     if (!meta.number) { const m = /policy\s*(?:no\.?|number|#)\s*:?\s*([A-Z0-9][A-Z0-9\- ]{4,20}[A-Z0-9])/i.exec(t); if (m && /\d/.test(m[1])) meta.number = { v: clean(m[1].split(/\s{2,}/)[0]), ev: ev(l) };
       else { const sg = l.segs.find(s => /^policy\s*(no\.?|number|#)\s*:?$/i.test(s.t)), b = sg && nx && nx.segs.slice().sort((a, b) => Math.abs(a.x - sg.x) - Math.abs(b.x - sg.x))[0]; if (b && Math.abs(b.x - sg.x) < 40 && /^[A-Z0-9][A-Z0-9\- ]{4,22}$/i.test(b.t) && /\d{3}/.test(b.t)) meta.number = { v: clean(b.t), ev: ev(nx) }; } }
     if (!meta.period) { const d = datesIn(t); if (d.length >= 2 && (/period|term|effective|from|\bto\b/i.test(t))) meta.period = { v: d[0] + ' to ' + d[1], from: d[0], to: d[1], ev: ev(l) }; }
+    if (!meta.period && nx) { const d = datesIn(nx.t); if (d.length === 2 && /effective|from/i.test(t) && /expir|\bto\b/i.test(t)) meta.period = { v: d[0] + ' to ' + d[1], from: d[0], to: d[1], ev: ev(nx) }; }
+    if (!meta.period && nx && /from/i.test(t) && /\bto\b/i.test(t)) { const a = datesIn(t), b = datesIn(nx.t); if (a.length === 1 && b.length === 1) { const [f, u] = [a[0], b[0]].sort(); meta.period = { v: f + ' to ' + u, from: f, to: u, ev: ev(l) }; } }
     if (!meta.period) { const d = datesIn(t); if (d.length === 1 && !/retro/i.test(t)) { if (/^(policy )?(effective|inception|from)\b/i.test(t)) meta._a = [d[0], l]; else if (meta._a && /^(policy )?(expir|to\b)/i.test(t)) meta.period = { v: meta._a[0] + ' to ' + d[0], from: meta._a[0], to: d[0], ev: ev(l) }; } }
     if (!meta.retro && /retro(active)? date/i.test(t)) { const d = datesIn(t); if (d.length) meta.retro = { v: d[0], ev: ev(l) }; }
     if (!meta.carrier) { const m = !/agen(cy|t)\b|broker|producer/i.test(t) && /((?:[A-Z][A-Za-z&.'-]*\s+){1,6}?(?:[A-Z][a-z]+\s+)*?(?:Insurance|Indemnity|Assurance|Casualty|Mutual|Surety|Underwriters)(?:\s+(?:&|and|of|[A-Z][A-Za-z&.'-]*))*?\s+(?:Company|Co\.|Corporation|Corp\.?|Inc\.?|Group|Exchange|LLC))(?![a-z])/.exec(t); if (m && !/other insurance/i.test(t)) meta.carrier = { v: clean(m[1]), ev: ev(l) }; }
@@ -391,7 +435,7 @@ function readDoc(pages, role) {
   }
   const seen = new Set();
   delete meta._a; delete meta._c;
-  return { role, meta, terms: eff, forms, locs, titles, loose: loose.filter(x => { const k = x.p + x.t; if (seen.has(k)) return false; seen.add(k); return true; }),
+  return { role, meta, terms: eff, forms, locs, titles, wording: collect(pages, flow, kinds), scanned: pages.filter(p => p.ocr).map(p => p.n), loose: loose.filter(x => { const k = x.p + x.t; if (seen.has(k)) return false; seen.add(k); return true; }),
     pages: pages.length, blank: pages.filter(p => p.lines.reduce((a, l) => a + l.t.length, 0) < 25).map(p => p.n) };
 }
 
@@ -430,7 +474,7 @@ function find(doc, x) {
   const tk = new Set(x.con.split(' ')); let best = null, bs = 0;
   for (const y of Object.values(doc.terms)) {
     if (y.type !== x.type || /^E:/.test(y.loc + x.loc) || y.known || y.con === 'std' || (y.s && x.s && y.s !== x.s)) continue;
-    const u = y.con.split(' '), inter = u.filter(w => tk.has(w)).length, sc = inter / (tk.size + u.length - inter);
+    const u = y.con.split(' '), scan = x.ev.ocr || y.ev.ocr, inter = u.filter(w => tk.has(w) || (scan && [...tk].some(z => near(w, z)))).length, sc = inter / (tk.size + u.length - inter);
     if (sc > bs) { bs = sc; best = y; }
   }
   return bs >= 0.6 ? best : null;
@@ -447,6 +491,9 @@ function compare(docs) {
   const mi = I.meta, ref = Q && Q.meta.insured ? ['quote', Q.meta.insured] : E && E.meta.insured ? ['expiring', E.meta.insured] : null;
   if (mi.insured && ref && normName(mi.insured.v) !== normName(ref[1].v))
     push({ cat: 'Policy details', key: 'insured', sev: 'resolve', title: 'The named insured does not match the ' + DN[ref[0]], was: { doc: ref[0], v: ref[1].v, ev: ref[1].ev }, now: { doc: 'issued', v: mi.insured.v, ev: mi.insured.ev }, why: 'A missing entity type or a different name can put the wrong legal entity on the policy.', ask: 'Please correct the named insured to match the application, or confirm the name shown is the full legal name.' });
+  /* a scan can lose the end of a long name */
+  const nameF = F[F.length - 1];
+  if (nameF?.key === 'insured' && (nameF.was.ev.ocr || nameF.now.ev.ocr)) { const [a, b] = [normName(nameF.was.v), normName(nameF.now.v)]; const w = (x, y) => x.split(' ').every(t => y.split(' ').some(z => near(t, z))); if (w(a, b) || w(b, a)) Object.assign(nameF, { sev: 'confirm', title: 'Check the named insured, which was not read in full', why: 'One of the pages is a scan and part of the name may be missing from what was read. Compare the two pages by eye.' }); }
   if (mi.period && Q && Q.meta.period && (mi.period.from !== Q.meta.period.from || mi.period.to !== Q.meta.period.to))
     push({ cat: 'Policy details', key: 'period', sev: 'resolve', title: 'The policy period is different from the quote', was: { doc: 'quote', v: nice(Q.meta.period.from) + ' to ' + nice(Q.meta.period.to), ev: Q.meta.period.ev }, now: { doc: 'issued', v: nice(mi.period.from) + ' to ' + nice(mi.period.to), ev: mi.period.ev }, why: 'Dates that do not match what was bound can leave days with no cover.', ask: 'Please confirm the policy period and correct the declarations if needed.' });
   if (mi.period && E && E.meta.period && mi.period.from !== E.meta.period.to)
@@ -454,8 +501,11 @@ function compare(docs) {
   if (mi.retro || (E && E.meta.retro)) { const r = (Q && Q.meta.retro && ['quote', Q.meta.retro]) || (E && E.meta.retro && ['expiring', E.meta.retro]);
     if (r && (!mi.retro || mi.retro.v !== r[1].v)) push({ cat: 'Policy details', key: 'retro', sev: 'resolve', title: mi.retro ? 'The retroactive date has changed' : 'The retroactive date is missing from the issued policy', was: { doc: r[0], v: nice(r[1].v), ev: r[1].ev }, now: mi.retro ? { doc: 'issued', v: nice(mi.retro.v), ev: mi.retro.ev } : { doc: 'issued', v: 'Not found' }, why: 'A later retroactive date removes cover for earlier work.', ask: 'Please confirm the retroactive date and restore the earlier one if it was moved in error.' }); }
   for (const src of [['quote', Q], ['expiring', E]]) if (src[1] && src[1].locs.length && I.locs.length) {
-    const k = l => (/\d+/.exec(l.t) || [''])[0] + (/\b\d{5}\b/.exec(l.t) || [''])[0];
-    for (const l of src[1].locs) if (!I.locs.some(m => k(m) === k(l)) && !F.some(f => f.key === 'loc' + k(l))) push({ cat: 'Locations', key: 'loc' + k(l), sev: src[0] === 'quote' ? 'resolve' : 'confirm', title: `A location on the ${DN[src[0]]} is not on the issued policy`, was: { doc: src[0], v: l.t, ev: l.ev }, now: { doc: 'issued', v: 'Not found' }, why: 'Property at a location that is not listed may not be covered.', ask: 'Please add this location, or confirm it was removed on purpose.' });
+    const no = l => (/\d+/.exec(l.t) || [''])[0], zip = l => (/\b[A-Z]{2}\s+(\d{5})/.exec(l.t) || /\b(\d{5})\b/.exec(l.t.slice(4)) || ['', ''])[1], street = l => l.t.split(',')[0].replace(/[^A-Za-z ]/g, ' ').split(/\s+/).filter(w => w.length > 3)[0] || '';
+    /* in a scan one digit can be misread, so the street name or postcode may stand in for the other */
+    const match = (a, b) => no(a) === no(b) && zip(a) === zip(b) || ((a.ev.ocr || b.ev.ocr) && (no(a) === no(b) && near(street(a).toLowerCase(), street(b).toLowerCase()) || a.id === b.id && zip(a) === zip(b)));
+    const gone = src[1].locs.filter((l, n, all) => !I.locs.some(m => match(m, l)) && all.findIndex(m => no(m) + zip(m) === no(l) + zip(l)) === n && !F.some(f => f.cat === 'Locations' && f.list?.includes(no(l) + zip(l))));
+    if (gone.length) push({ cat: 'Locations', key: 'loc' + no(gone[0]) + zip(gone[0]), list: gone.map(l => no(l) + zip(l)), sev: src[0] === 'quote' ? 'resolve' : 'confirm', title: gone.length === 1 ? `A location on the ${DN[src[0]]} is not on the issued policy` : `${gone.length} locations on the ${DN[src[0]]} are not on the issued policy`, was: { doc: src[0], v: gone.map(l => l.t).join('; '), ev: gone[0].ev }, now: { doc: 'issued', v: 'Not found' }, why: 'Property at a location that is not listed may not be covered.', ask: gone.length === 1 ? 'Please add this location, or confirm it was removed on purpose.' : 'Please add these locations, or confirm they were removed on purpose.' });
   }
 
   /* limits, deductibles, valuation, coinsurance, premium */
@@ -483,11 +533,15 @@ function compare(docs) {
     }
     if (i && e && !same(i, e)) {
       const w = worse(ty, i, e);
-      if (ty === 'prem') { row.st = 'file'; if (x.s === 'ALL' || !x.s) push({ ...base, sev: 'file', title: `${n} changed from last year by ${(100 * (i.num / e.num - 1)).toFixed(1)}%`, was: side('expiring', e), now: side('issued', i), why: q ? 'The issued premium matches the quote.' : 'No quoted premium was found to check this against.', ask: '' }); }
+      if (ty === 'prem' && (i.ev.unsure || e.ev.unsure)) { row.st = 'confirm'; if (x.s === 'ALL' || !x.s) push({ ...base, sev: 'confirm', title: `${n} was hard to read in the scan`, was: side('expiring', e), now: side('issued', i), why: 'The change cannot be worked out from a doubtful figure.', ask: '' }); }
+      else if (ty === 'prem') { row.st = 'file'; if (x.s === 'ALL' || !x.s) push({ ...base, sev: 'file', title: `${n} changed from last year by ${(100 * (i.num / e.num - 1)).toFixed(1)}%`, was: side('expiring', e), now: side('issued', i), why: q ? 'The issued premium matches the quote.' : 'No quoted premium was found to check this against.', ask: '' }); }
       else if (w) { row.st = 'confirm'; push({ ...base, sev: q ? 'confirm' : 'resolve', title: ty === 'val' ? `${n} was replacement cost last year` : `${n} is ${ty === 'limit' ? 'lower' : 'higher'} than last year`, was: side('expiring', e), now: side('issued', i), why: q ? 'It matches the quote, so it was probably agreed. Check that the client knows.' : 'The quote does not mention this change.', ask: `Please confirm the change to the ${low(n)} was intended.`, client: true }); if (!q) row.st = 'resolve'; }
       else row.st = 'better';
       continue;
     }
+    /* the line is there, but the scan is too poor to read the amount */
+    const dim = !i && I.loose.find(l => l.unread && conceptOf(clean(l.t.split('$')[0]).replace(/^coverage [A-Z0-9]\b\s*[-:]?\s*/i, '')) === x.con && x.con);
+    if (dim && ty === 'limit') { row.st = 'confirm'; const o = q || e; push({ ...base, sev: 'confirm', title: `${n} could not be read in the scan`, was: side(q ? 'quote' : 'expiring', o), now: { doc: 'issued', v: 'Not readable', ev: dim }, why: 'The line is on the page, but the scan is too faint or blurred to read the amount. Check it by eye.', ask: `Please confirm the ${low(n)}, or send a clearer copy of page ${dim.p}.` }); continue; }
     if (!i && q) { if (ty === 'expo') { row.st = 'file'; continue; } row.st = ty === 'prem' ? 'confirm' : 'resolve'; push({ ...base, sev: ty === 'prem' ? 'confirm' : 'resolve', title: `${n} was quoted but not found in the policy`, was: side('quote', q), now: { doc: 'issued', v: 'Not found' }, why: 'It may be missing, or worded in a way this check could not read. Look for it before you ask the carrier.', ask: `Please show where the policy provides the ${low(n)} of ${side('quote', q).v}, or add it.` }); continue; }
     if (!i && e) { if (ty === 'prem' || ty === 'expo') { row.st = 'file'; continue; } row.st = 'confirm'; push({ ...base, sev: 'confirm', title: `${n} was on last year's policy but not found in this one`, was: side('expiring', e), now: { doc: 'issued', v: 'Not found' }, why: Q ? 'The quote does not list it either, so the client may not know it has gone.' : 'It may be missing, or worded in a way this check could not read.', ask: `Please confirm whether the ${low(n)} was removed.`, client: true }); continue; }
     if (i && !q && !e) {
@@ -502,24 +556,35 @@ function compare(docs) {
   for (const c of [...codes].sort()) {
     const i = I.forms[c], q = qf ? Q.forms[c] : null, e = ef ? E.forms[c] : null;
     const title = (i && i.title) || (q && q.title) || (e && e.title) || (FORMS[c] || [])[1] || '', kind = formKind(c, title);
-    const sd = (d, f) => f ? { doc: d, v: (f.code + ' ' + (f.ed || '')).trim(), ev: f.ev } : null, nm = title ? `${c} (${title})` : c;
+    const sd = (d, f) => f ? { doc: d, v: (f.code + (/^\./.test(f.ed || '') ? '' : ' ') + (f.ed || '')).trim(), ev: f.ev } : null, nm = title ? `${c} (${title})` : c;
     const row = { name: c, title, kind, quote: sd('quote', Q && Q.forms[c]), issued: sd('issued', i), expiring: sd('expiring', E && E.forms[c]), st: 'same' }; FT.push(row);
     const base = { cat: 'Forms', key: c };
     if (i && !q && (qf || ef)) {
-      if (e) { if (qf && kind === 'x') { row.st = 'file'; } else row.st = 'file'; if (e.ed && i.ed && e.ed !== i.ed) edition(e, i, 'expiring'); continue; }
+      if (e) { if (qf && kind === 'x') { row.st = 'file'; } else row.st = 'file'; if ((e.ed && i.ed || /^\./.test((e.ed || '') + (i.ed || ''))) && (e.ed || '') !== (i.ed || '')) edition(e, i, 'expiring'); continue; }
       if (kind === 'x') { row.st = 'resolve'; push({ ...base, sev: 'resolve', title: 'New exclusion or limitation: ' + nm, was: { doc: qf ? 'quote' : 'expiring', v: qf && ef ? 'Not in the quote or last year\u2019s policy' : 'Not listed' }, now: sd('issued', i), why: 'It takes away cover that the client was not told about.', ask: `Please remove ${c}, or explain why it was added after the quote.` }); }
       else { row.st = kind === 'g' ? 'better' : 'file'; if (kind !== 'g') push({ ...base, sev: 'file', title: 'New form: ' + nm, was: { doc: qf ? 'quote' : 'expiring', v: 'Not listed' }, now: sd('issued', i), why: 'The title does not say whether it adds or removes cover, so read the wording.', ask: '' }); }
       continue;
     }
     if (i && q) {
-      if (i.ed && q.ed && i.ed !== q.ed) { edition(q, i, 'quote'); continue; }
+      if ((i.ed && q.ed || /^\./.test((i.ed || '') + (q.ed || ''))) && (i.ed || '') !== (q.ed || '')) { edition(q, i, 'quote'); continue; }
       if (ef && !e && kind === 'x') { row.st = 'confirm'; push({ ...base, sev: 'confirm', title: 'Exclusion added this year: ' + nm, was: { doc: 'expiring', v: 'Not listed' }, now: sd('issued', i), why: 'The quote listed it, so it was disclosed to you. Check that the client was told.', ask: '', client: true }); continue; }
       if (e && e.ed && i.ed && e.ed !== i.ed) { edition(e, i, 'expiring'); continue; }
       continue;
     }
     if (!i && q) { row.st = kind === 'x' ? 'better' : 'resolve'; if (kind !== 'x') push({ ...base, sev: 'resolve', title: `Quoted form is missing: ${nm}`, was: sd('quote', q), now: { doc: 'issued', v: 'Not found' }, why: kind === 'g' ? 'This form gives cover, or protection to others, that the client was promised.' : 'The quote lists this form as part of the policy.', ask: `Please add ${sd('quote', q).v} as quoted.` }); continue; }
     if (!i && e) { if (kind === 'x') { row.st = 'better'; continue; } row.st = 'confirm'; push({ ...base, sev: 'confirm', title: `On last year's policy but not this one: ${nm}`, was: sd('expiring', e), now: { doc: 'issued', v: 'Not found' }, why: kind === 'g' ? 'It gave the client cover, or gave protection to others, last year.' : 'It may have been replaced by another form.', ask: `Please confirm whether ${c} was dropped on purpose.`, client: true }); }
-    function edition(o, n, from) { row.st = 'confirm'; push({ ...base, sev: 'confirm', title: `Different edition of ${nm}`, was: sd(from, o), now: sd('issued', n), why: `The form number is the same, but the edition date moved from ${o.ed} to ${n.ed}. The wording can differ between editions.`, ask: `Please confirm edition ${n.ed} is intended and point out any change in cover.` }); }
+    function edition(o, n, from) { row.st = 'confirm'; push({ ...base, sev: 'confirm', title: `Different edition of ${nm}`, was: sd(from, o), now: sd('issued', n), why: `The form number is the same, but the edition moved from ${o.ed || 'the first version'} to ${n.ed || 'the first version'}. The wording can differ between editions.`, ask: `Please confirm edition ${n.ed || 'shown'} is intended and point out any change in cover.` }); }
+  }
+
+  /* one form gone and another with the same title: the insurer replaced it */
+  const tk = t => t.toLowerCase().replace(/[^a-z ]/g, '').trim();
+  for (let a = F.length - 1; a >= 0; a--) {
+    const o = F[a]; if (o?.cat !== 'Forms' || o.now.v !== 'Not found') continue;
+    const ot = tk((FT.find(x => x.name === o.key) || {}).title || ''), n = ot && F.find(g => g.cat === 'Forms' && /^(New |Exclusion added)/.test(g.title) && tk((FT.find(x => x.name === g.key) || {}).title || '') === ot);
+    if (!n) continue;
+    const T = FT.find(x => x.name === n.key).title;
+    Object.assign(n, { title: `${o.key} was replaced by ${n.key} (${T})`, sev: o.sev === 'resolve' || n.sev === 'resolve' ? 'resolve' : 'confirm', was: o.was, why: 'The title is the same but the form number is not, so the wording is probably different.' + (o.was.ev?.ocr || n.now.ev?.ocr ? ' One number was read from a scan, so check it against the page.' : ''), ask: `Please confirm ${n.key} is meant to replace ${o.key}, and explain what changed.`, client: o.client });
+    F.splice(a, 1);
   }
 
   /* endorsement titles with no form number */
@@ -530,6 +595,40 @@ function compare(docs) {
     if (F.some(f => f.cat === 'Wording' && f.key === t.t)) continue;
     push({ cat: 'Wording', key: t.t, sev: 'confirm', title: `Restriction with no form number: ${t.t}`, was: { doc: Q ? 'quote' : 'expiring', v: 'Not mentioned' }, now: { doc: 'issued', v: t.t, ev: t.ev }, why: 'The title says it takes cover away, and no other document mentions it. Read the page.', ask: `Please confirm why “${t.t}” was added, and remove it if it was not agreed.` });
   }
+
+  /* wording: sentences that changed in the forms both documents contain */
+  const quoteOf = t => t.length > 420 ? t.slice(0, 400).replace(/\s+\S*$/, '') + ' \u2026' : t, bit = (t, n = 9) => { const w = t.split(' '); return w.slice(0, n).join(' ') + (w.length > n ? ' \u2026' : ''); };
+  const wordingLeft = [], wordingRead = [];
+  for (const [ref, R] of [['quote', Q], ['expiring', E]]) {
+    if (!R) continue;
+    const W = diffWording(I, R); W.unread.forEach(c => { if (!wordingLeft.some(x => x.form === c && x.doc === ref)) wordingLeft.push({ form: c, doc: ref }); });
+    if (W.compared) wordingRead.push(ref);
+    /* a sentence whose only news is an amount already listed above is not a second point */
+    const known = c => [['issued', c.now], [ref, c.was]].some(([d, z]) => z && F.some(f => f.cat !== 'Wording' && [f.now, f.was].some(y => y?.ev && y.doc === d && y.ev.p === z.ev.p && y.ev.y <= z.ev.y + 1 && y.ev.y >= z.ev.yb - 1)) ) && (!c.runs || c.runs.every(g => /^[\d$%. ]*$/.test(g.add + g.del)));
+    for (const d of W.different) if (!F.some(f => f.key === 'wd-' + d.form)) push({ cat: 'Wording', key: 'wd-' + d.form, sev: 'confirm', title: `The wording of ${d.form} is mostly different`, was: { doc: ref, v: `Starts on page ${d.was.ev.p}`, ev: d.was.ev }, now: { doc: 'issued', v: `Starts on page ${d.now.ev.p}`, ev: d.now.ev }, why: 'The form number is the same, but few sentences match. Read it in full.', ask: `Please send a summary of what changed in ${d.form}.`, client: ref === 'expiring' });
+    const by = {}; for (const c of W.changes) if (!known(c) && !F.some(f => f.wk && f.wk === (c.now || c.was).n)) (by[c.form] ||= []).push(c);
+    for (const form in by) {
+      const L = by[form].sort((a, b) => (b.tight - a.tight) || (b.kind === 'changed') - (a.kind === 'changed')), row = FT.find(x => x.name.replace(/[\s-]/g, '') === form.replace(/[\s-]/g, '')), nm = form ? (row?.title ? `${form} (${row.title})` : form) : 'the policy wording';
+      const src = DN[ref];
+      for (const [n, c] of L.slice(0, 8).entries()) {
+        const one = c.runs?.length === 1 ? c.runs[0] : null, short = one && (one.add + one.del).split(' ').length <= 12 && !/xdate/.test(one.add + one.del);
+        const title = c.kind === 'changed' ? (short ? (one.add && one.del ? `${form || 'Wording'}: \u201c${one.del}\u201d became \u201c${one.add}\u201d` : one.add ? `${form || 'Wording'}: \u201c${one.add}\u201d was added to a sentence` : `${form || 'Wording'}: \u201c${one.del}\u201d was taken out of a sentence`) : `A sentence was reworded in ${nm}`)
+          : c.kind === 'added' ? `New sentence in ${nm}: \u201c${bit(c.now.t)}\u201d` : `Sentence missing from ${nm}: \u201c${bit(c.was.t)}\u201d`;
+        push({ cat: 'Wording', key: `w-${ref}-${form}-${n}-${(c.now || c.was).n.trim().slice(0, 40)}`, wk: (c.now || c.was).n, sev: 'confirm', title, words: c.runs || null, was: c.was ? { doc: ref, v: quoteOf(c.was.t), ev: c.was.ev, long: 1 } : { doc: ref, v: 'Not there' }, now: c.now ? { doc: 'issued', v: quoteOf(c.now.t), ev: c.now.ev, long: 1 } : { doc: 'issued', v: 'Not there' },
+          why: (c.tight && c.kind !== 'removed' ? 'The new words look like they limit cover or add a duty, so read the whole clause.' : c.kind === 'removed' ? `The ${src} has this sentence and the issued policy does not. It may have given cover or taken it away.` : 'The meaning may be the same, but the words are not.') + (c.scan ? ' One of the pages is a scan, so check that this is not a reading error.' : ''),
+          ask: `Please confirm the wording change in ${form || 'the policy'}${c.now ? ` on page ${c.now.ev.p}` : ''} is intended, and explain its effect on cover.`, client: ref === 'expiring' });
+      }
+      if (L.length > 8) push({ cat: 'Wording', key: `w-${ref}-${form}-more`, sev: 'confirm', title: `${L.length - 8} more sentences differ in ${nm}`, was: { doc: ref, v: 'Compare the full form' }, now: { doc: 'issued', v: `First one is on page ${(L[8].now || L[8].was).ev.p}`, ...(L[8].now ? { ev: L[8].now.ev } : {}) }, why: 'So many changes usually mean the insurer now uses a different version of the form. Read it in full.', ask: `Please send a summary of what changed in ${form || 'the policy wording'}.`, client: ref === 'expiring' });
+      if (row && row.st === 'same') row.st = 'confirm';
+    }
+    /* what a new form says, in its own words */
+    for (const c in W.says) for (const f of F) if (f.cat === 'Forms' && f.now?.ev && !f.says && f.key.replace(/[\s-]/g, '') === c.replace(/[\s-]/g, '') && /^New |^Exclusion added|was replaced by/.test(f.title)) {
+      f.says = W.says[c].slice(0, 3).map(z => ({ t: quoteOf(z.t), ev: z.ev })); f.now.ev = f.says[0].ev;
+      if (f.sev === 'file') { f.sev = 'confirm'; f.why = 'The title is neutral, but the wording limits cover or adds a duty.'; f.ask = `Please explain why ${f.key} was added and what it changes.`; const row = FT.find(x => x.name === f.key); if (row) row.st = 'confirm'; }
+    }
+  }
+
+  for (let k = wordingLeft.length - 1; k >= 0; k--) if ([Q, E].some(d => d?.wording.some(w => w.form === wordingLeft[k].form)) || wordingLeft.findIndex(x => x.form === wordingLeft[k].form) !== k) wordingLeft.splice(k, 1);
 
   /* if a whole item is missing, its valuation and coinsurance are not separate points */
   for (let k = F.length - 1; k >= 0; k--) { const f = F[k]; if (!/Valuation|Coinsurance/.test(f.cat) || f.now.v !== 'Not found') continue; const [a, , c, d] = f.key.split('|'); if (F.some(g => g.key === [a, 'limit', c, d].join('|') && g.now.v === 'Not found')) F.splice(k, 1); }
@@ -548,12 +647,13 @@ function compare(docs) {
     grp.forEach(g => F.splice(F.indexOf(g), 1));
   }
 
+  for (const f of F) { const bad = [f.was, f.now].filter(z => z?.ev?.unsure).map(z => DN[z.doc]); if (bad.length) { f.unsure = true; f.why += ` The figure in the ${[...new Set(bad)].join(' and the ')} was hard to read in the scan, so check it against the page first.`; } }
   const rank = { resolve: 0, confirm: 1, file: 2 }, cr = ['Policy details', 'Locations', 'Limits', 'Valuation', 'Deductibles', 'Coinsurance', 'Forms', 'Wording', 'Premium', 'Exposure'];
   F.sort((a, b) => rank[a.sev] - rank[b.sev] || cr.indexOf(a.cat) - cr.indexOf(b.cat));
   const so = ['GL', 'PROP', 'AUTO', 'WC', 'UMB'], ix = s => { const i = so.indexOf(s); return i < 0 ? 9 : i; };
   T.sort((a, b) => (a.type === 'prem') - (b.type === 'prem') || ix(a.s) - ix(b.s));
   return { meta: { insured: mi.insured ? mi.insured.v : ref ? ref[1].v : 'Unnamed account', carrier: (mi.carrier || (Q && Q.meta.carrier) || {}).v || '', number: (mi.number || {}).v || '', period: mi.period ? nice(mi.period.from) + ' to ' + nice(mi.period.to) : '' },
-    findings: F, terms: T, forms: FT, loose: I.loose, blank: [I, Q, E].filter(Boolean).filter(d => d.blank.length).map(d => ({ doc: d.role, pages: d.blank })), hasForms: { quote: !!qf, expiring: !!ef },
+    findings: F, terms: T, forms: FT, loose: I.loose, blank: [I, Q, E].filter(Boolean).filter(d => d.blank.length).map(d => ({ doc: d.role, pages: d.blank })), hasForms: { quote: !!qf, expiring: !!ef }, wordingRead, wordingLeft, scanned: [I, Q, E].filter(Boolean).filter(d => d.scanned?.length).map(d => ({ doc: d.role, pages: d.scanned })),
     counts: { same: T.filter(t => t.st === 'same').length + FT.filter(t => t.st === 'same').length } };
 }
 

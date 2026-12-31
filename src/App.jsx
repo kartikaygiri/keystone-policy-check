@@ -81,7 +81,7 @@ export default function App() {
         <section className="band" id="tool">
           <div className="wrap">
             <h2>Check your own policy</h2>
-            <p className="lead">Add the PDFs. They’re read on your computer and never uploaded.</p>
+            <p className="lead">Add the PDFs. They’re read on your computer and never uploaded. Scans work too, but take longer.</p>
             <div className="slots">{ROLES.map(([r, t, h]) => (
               <div key={r} className={`slot ${r}`}><FileInput mode="dropzone" label={t} description={h} accept="application/pdf,.pdf" placeholder="Choose a PDF or drop it here" width="100%" value={s.files[r] || null} onChange={f => take(r, f)} /></div>
             ))}</div>
@@ -106,9 +106,10 @@ export default function App() {
           <div className="wrap how">
             <div><h2>How it works</h2>
               <p>Keystone joins the loose text in a PDF back into lines and remembers where each one sits. It picks out limits, deductibles, dates, locations and form numbers, matches each with the same term in the quote, and sorts the differences by how much they matter.</p>
-              <p>It follows fixed rules, not an AI model, so the same documents always give the same answer. The rules are <a href={REPO}>open source</a>.</p></div>
+              <p>It also compares the policy wording with last year’s, sentence by sentence, and marks the words that changed. Scanned pages are turned into text first.</p>
+              <p>The checking follows fixed rules, not an AI model. Only scanned pages need a small text-reading model, and that also runs on your computer. All of it is <a href={REPO}>open source</a>.</p></div>
             <div><h2>What it can’t do yet</h2>
-              <ul><li>It has been tested on two real policies from different insurers, plus made-up accounts. Other layouts may be read wrongly.</li><li>It can’t read scanned pages.</li><li>It doesn’t compare wording that has no number in it. Read any new endorsement yourself.</li><li>It doesn’t give coverage advice. A licensed person should confirm each point.</li></ul></div>
+              <ul><li>It has been tested on only a handful of real policies, including one renewal read from scans, plus made-up accounts. Other layouts may be read wrongly.</li><li>A blurred scan can hide or change a digit. Doubtful figures are marked, so check them against the page.</li><li>It shows which words changed, not what they mean. It needs last year’s full policy, because most quotes have no wording. This part has only been tested on made-up wording.</li><li>It doesn’t give coverage advice. A licensed person should confirm each point.</li></ul></div>
           </div>
         </section>
       </main>

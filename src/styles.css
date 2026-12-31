@@ -81,3 +81,8 @@ button.row { cursor: pointer; } button.row:hover { background-color: #eceefa; }
   .sheet.yellow { margin: 0; padding-right: clamp(14px, 1.7vw, 24px); } .sheet.yellow, .sheet.white { rotate: none; } .desk[data-show=issued] .yellow, .desk[data-show=quote] .white { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Wording findings: whole sentences with the changed words marked */
+.copy q { display: block; quotes: none; font-size: .95rem; line-height: 1.45; font-weight: 400; margin-top: 2px; }
+.copy q mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.says { margin: 0 0 12px; } .says p { margin: 0 0 4px; } .says ul { margin: 0; padding-left: 18px; } .says li { margin-bottom: 4px; }

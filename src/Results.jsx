@@ -21,7 +21,7 @@ function PageView({ doc, ev }) {
       task = page.render({ canvas: c, viewport: vp });
       try { await task.promise; } catch { return; }
       if (off) return;
-      const v = page.getViewport({ scale }), q = [...v.convertToViewportPoint(ev.x - 4, ev.y - ev.h * 0.35), ...v.convertToViewportPoint(ev.x + ev.w + 8, ev.y + ev.h * 0.95)];
+      const v = page.getViewport({ scale }), q = [...v.convertToViewportPoint(ev.x - 4, (ev.yb ?? ev.y) - ev.h * 0.35), ...v.convertToViewportPoint(ev.x + ev.w + 8, ev.y + ev.h * 0.95)];
       const top = Math.min(q[1], q[3]);
       setMark({ key: `${ev.p}-${ev.y}`, left: Math.min(q[0], q[2]), top, width: Math.abs(q[2] - q[0]), height: Math.abs(q[3] - q[1]) });
       box.current.scrollTop = Math.max(0, top - box.current.clientHeight / 2);
@@ -44,9 +44,16 @@ function Viewer({ f, side, docs }) {
   );
 }
 
-function Copy({ x, on, onPick }) {
+/* Marks the words that are only on this side. */
+function Marked({ text, words }) {
+  if (!words?.length) return text;
+  const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').split(' ').join('[^A-Za-z0-9$%]+'), re = new RegExp(`(?<![A-Za-z0-9])(${words.slice().sort((a, b) => b.length - a.length).map(esc).join('|')})(?![A-Za-z0-9])`, 'gi');
+  return text.split(re).map((t, i) => i % 2 ? <mark key={i}>{t}</mark> : t);
+}
+
+function Copy({ x, words, on, onPick }) {
   if (!x) return null;
-  const body = <><span>{DOC[x.doc]}{x.ev ? `, page ${x.ev.p}` : ''}</span><b>{x.v}</b></>;
+  const body = <><span>{DOC[x.doc]}{x.ev ? `, page ${x.ev.p}` : ''}</span>{x.long ? <q><Marked text={x.v} words={words} /></q> : <b>{x.v}</b>}</>;
   return x.ev ? <button type="button" className={`copy ${x.doc}`} aria-pressed={on} onClick={onPick}>{body}</button> : <div className={`copy ${x.doc}`}>{body}</div>;
 }
 
@@ -84,8 +91,9 @@ export default function Results({ s, set, wide }) {
                   <h3><button type="button" aria-expanded={on} onClick={() => set({ sel: f.id, side: 'now' })}><span>{f.title}</span>{a.s && <em>{DEC[a.s]}</em>}</button></h3>
                   {on && (
                     <div className="find-body">
-                      <div className="copies"><Copy x={f.was} on={side === 'was'} onPick={() => set({ side: 'was' })} /><Copy x={f.now} on={side !== 'was'} onPick={() => set({ side: 'now' })} /></div>
+                      <div className="copies"><Copy x={f.was} words={f.words?.map(w => w.del).filter(Boolean)} on={side === 'was'} onPick={() => set({ side: 'was' })} /><Copy x={f.now} words={f.words?.map(w => w.add).filter(Boolean)} on={side !== 'was'} onPick={() => set({ side: 'now' })} /></div>
                       <p>{f.why}</p>
+                      {f.says && <div className="says"><p>It says:</p><ul>{f.says.map(z => <li key={z.ev.p + z.t}>“{z.t}” <span className="quiet">Page {z.ev.p}</span></li>)}</ul></div>}
                       {!wide && <Viewer f={f} side={side} docs={docs} />}
                       <div className="dec" role="group" aria-label="Your decision">{Object.entries(DEC).map(([k, t]) => <ToggleButton key={k} label={t} isPressed={a.s === k} onPressedChange={() => decide(f, k)}>{t}</ToggleButton>)}</div>
                       <TextInput label="Note for the file" isLabelHidden placeholder="Add a note for the file" value={a.n || ''} width="100%" onChange={v => set({ act: { ...act, [f.id]: { ...a, n: v } } })} />

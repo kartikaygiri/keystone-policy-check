@@ -1,6 +1,6 @@
 {
   "name": "keystone-policy-check",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "Compare an issued commercial insurance policy with the quote and last year's policy, in the browser.",
@@ -8,9 +8,9 @@
   "author": "Kartikay Giri",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/copy-pdf-fonts.js && vite build",
+    "build": "node scripts/copy-reader-files.js && vite build",
     "preview": "vite preview",
-    "test": "node --test test/keystone.test.js",
+    "test": "node --test test/keystone.test.js test/wording.test.js test/scan.test.js",
     "samples": "node scripts/make-samples.js"
   },
   "engines": {
@@ -21,11 +21,14 @@
     "@astryxdesign/theme-neutral": "0.7.36",
     "@fontsource-variable/archivo": "6.0.1",
     "@stylexjs/stylex": "0.19.2",
+    "@tesseract.js-data/eng": "^1.0.0",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@vitejs/plugin-react": "6.4.0",
     "jspdf": "4.2.1",
     "vite": "8.4.6"
